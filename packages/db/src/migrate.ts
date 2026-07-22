@@ -1,0 +1,122 @@
+import type pg from 'pg';
+
+/**
+ * Minimal forward-only migration runner for the app database. Each migration
+ * runs once (tracked in `_migrations`) inside a transaction. Deliberately small —
+ * no migration framework, but reproducible and version-controlled.
+ *
+ * The embedding dimension is injected into the vector column DDL so it always
+ * matches the configured embedding model. Changing the model/dimension requires
+ * recreating the appdb (documented in the README: `npm run infra:reset`).
+ */
+export async function runMigrations(
+  pool: pg.Pool,
+  opts: { embeddingDimensions: number },
+): Promise<string[]> {
+  const dim = opts.embeddingDimensions;
+  const migrations: Array<{ id: string; sql: string }> = [
+    {
+      id: '001_data_sources',
+      sql: `
+        CREATE TABLE IF NOT EXISTS data_sources (
+          id              TEXT PRIMARY KEY,
+          name            TEXT NOT NULL,
+          dialect         TEXT NOT NULL DEFAULT 'postgres',
+          connection_url  TEXT NOT NULL,
+          last_indexed_at TIMESTAMPTZ,
+          created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+        );`,
+    },
+    {
+      // Multi-engine support: engine backing the source + display currency.
+      id: '004_source_engine_currency',
+      sql: `
+        ALTER TABLE data_sources ADD COLUMN IF NOT EXISTS engine   TEXT NOT NULL DEFAULT 'postgres';
+        ALTER TABLE data_sources ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT '$';`,
+    },
+    {
+      // One-line domain description per source, generated at index time and
+      // used by the LLM router to pick the right source for a question.
+      id: '005_source_description',
+      sql: `ALTER TABLE data_sources ADD COLUMN IF NOT EXISTS description TEXT;`,
+    },
+    {
+      // Auth: users provisioned by an admin (email + password login, roles).
+      id: '006_users',
+      sql: `
+        CREATE TABLE IF NOT EXISTS users (
+          id            BIGSERIAL PRIMARY KEY,
+          email         TEXT NOT NULL UNIQUE,
+          password_hash TEXT NOT NULL,
+          name          TEXT,
+          role          TEXT NOT NULL DEFAULT 'user',
+          active        BOOLEAN NOT NULL DEFAULT TRUE,
+          created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_users_email ON users(lower(email));`,
+    },
+    {
+      id: '002_schema_chunks',
+      sql: `
+        CREATE TABLE IF NOT EXISTS schema_chunks (
+          id          BIGSERIAL PRIMARY KEY,
+          source_id   TEXT NOT NULL REFERENCES data_sources(id) ON DELETE CASCADE,
+          table_name  TEXT NOT NULL,
+          content     TEXT NOT NULL,
+          metadata    JSONB NOT NULL,
+          embedding   vector(${dim}) NOT NULL,
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+          UNIQUE (source_id, table_name)
+        );
+        CREATE INDEX IF NOT EXISTS idx_schema_chunks_source ON schema_chunks(source_id);
+        CREATE INDEX IF NOT EXISTS idx_schema_chunks_embedding
+          ON schema_chunks USING hnsw (embedding vector_cosine_ops);`,
+    },
+    {
+      id: '003_query_cache',
+      sql: `
+        CREATE TABLE IF NOT EXISTS query_cache (
+          id            BIGSERIAL PRIMARY KEY,
+          source_id     TEXT NOT NULL,
+          question_hash TEXT NOT NULL,
+          question      TEXT NOT NULL,
+          result        JSONB NOT NULL,
+          created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+          UNIQUE (source_id, question_hash)
+        );
+        CREATE INDEX IF NOT EXISTS idx_query_cache_lookup
+          ON query_cache(source_id, question_hash);`,
+    },
+  ];
+
+  const client = await pool.connect();
+  const applied: string[] = [];
+  try {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS _migrations (
+        id         TEXT PRIMARY KEY,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );`);
+
+    for (const migration of migrations) {
+      const { rowCount } = await client.query('SELECT 1 FROM _migrations WHERE id = $1', [
+        migration.id,
+      ]);
+      if (rowCount && rowCount > 0) continue;
+
+      await client.query('BEGIN');
+      try {
+        await client.query(migration.sql);
+        await client.query('INSERT INTO _migrations (id) VALUES ($1)', [migration.id]);
+        await client.query('COMMIT');
+        applied.push(migration.id);
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      }
+    }
+  } finally {
+    client.release();
+  }
+  return applied;
+}

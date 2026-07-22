@@ -1,0 +1,32 @@
+# dependencies
+node_modules/
+.pnp.*
+
+# build output
+dist/
+build/
+*.tsbuildinfo
+
+# env & secrets — never commit these
+.env
+.env.*
+!.env.example
+
+# logs
+*.log
+npm-debug.log*
+
+# editor / OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# vite
+apps/frontend/dist/
+
+# docker volumes (if bind-mounted locally)
+infra/pgdata/
+
+# eval output
+eval/results/

@@ -1,0 +1,463 @@
+import { listDataSources, listSchemaChunks, type DataSourceRow } from '@ttsr/db';
+import { sumUsage, type TokenUsage } from '@ttsr/llm';
+import {
+  QueryResultSchema,
+  type ColumnMeta,
+  type PipelineStage,
+  type QueryResult,
+  type Row,
+  type Timings,
+} from '@ttsr/shared';
+import { config } from '../config.js';
+import { getEngine, type Engine } from '../engines/index.js';
+import { logger } from '../logger.js';
+import { observability, type TraceHandle } from '../observability/langfuse.js';
+import { getCachedResult, setCachedResult } from '../services/cache.js';
+import { llm } from '../services/llm.js';
+import { appendTurn, getHistory } from '../services/memory.js';
+import { appPool } from '../services/sources.js';
+import { questionHash } from '../util/hash.js';
+import { suggestChart, wantsChart } from './chart.js';
+import { condenseQuestion } from './condense.js';
+import { combineFederated, type StepResult } from './federate.js';
+import { generateQuery } from './generate.js';
+import { narrate } from './narrate.js';
+import { runPlanner, type Plan } from './plan.js';
+import { buildNarrationMessages } from './prompts.js';
+import { rerankChunks } from './rerank.js';
+import { retrieveSchema } from './retrieve.js';
+import { routeSource } from './route.js';
+import { sanitizeRowsForNarration } from './sanitize.js';
+import { PipelineError, type Emit } from './types.js';
+
+export interface RunPipelineOptions {
+  question: string;
+  forcedSourceId?: string;
+  sessionId?: string;
+  emit: Emit;
+}
+
+interface SourceExecResult {
+  rows: Row[];
+  columns: ColumnMeta[];
+  display: string;
+  attempts: number;
+}
+
+/** Extract column (Postgres) or field (Mongo) names from stored chunk metadata. */
+function fieldNames(metadata: Record<string, unknown>): string[] {
+  const columns = metadata.columns;
+  if (Array.isArray(columns)) {
+    return columns.map((c) => (c as { name?: string }).name).filter((n): n is string => Boolean(n));
+  }
+  const fields = metadata.fields;
+  if (Array.isArray(fields)) {
+    return fields.map((f) => (f as { path?: string }).path).filter((p): p is string => Boolean(p));
+  }
+  return [];
+}
+
+export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult> {
+  const { question, forcedSourceId, emit } = opts;
+  const chartRequested = wantsChart(question);
+
+  const trace = observability.startTrace({
+    name: 'ask',
+    input: { question, forcedSourceId: forcedSourceId ?? null },
+    ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
+    metadata: { chatModel: llm.chatModel, embeddingModel: llm.embeddingModel },
+  });
+
+  const timings: Timings = {};
+  const usageParts: TokenUsage[] = [];
+
+  async function stage<T>(
+    name: PipelineStage,
+    fn: (span: ReturnType<TraceHandle['span']>) => Promise<{ value: T; detail?: string; output?: unknown }>,
+  ): Promise<T> {
+    emit({ type: 'stage', stage: name, status: 'start' });
+    const span = trace.span(name);
+    const started = Date.now();
+    try {
+      const { value, detail, output } = await fn(span);
+      timings[name] = (timings[name] ?? 0) + (Date.now() - started);
+      span.end({ ...(output !== undefined ? { output } : {}) });
+      emit({ type: 'stage', stage: name, status: 'end', ...(detail ? { detail } : {}) });
+      return value;
+    } catch (err) {
+      timings[name] = (timings[name] ?? 0) + (Date.now() - started);
+      span.end({ error: (err as Error).message });
+      emit({ type: 'stage', stage: name, status: 'end', detail: 'error' });
+      throw err;
+    }
+  }
+
+  /**
+   * Run retrieve → generate → validate → execute (with self-correction) for one
+   * source. Used by both the single-source and federated paths. If
+   * `requiredColumns` is set (federation), the sub-query is asked to alias those
+   * exact output columns so the app-side join can find them.
+   */
+  async function executeForSource(
+    source: DataSourceRow,
+    engine: Engine,
+    subQuestion: string,
+    precomputedEmbedding: number[] | undefined,
+    requiredColumns?: string[],
+  ): Promise<SourceExecResult> {
+    let embedding = precomputedEmbedding;
+    if (!embedding) {
+      const e = await llm.embed([subQuestion]);
+      usageParts.push(e.usage);
+      embedding = e.vectors[0];
+      if (!embedding) throw new PipelineError('Failed to embed sub-question.', 'retrieval');
+    }
+
+    const chunks = await stage('retrieval', async () => {
+      // Retrieve wide (candidates) by vector similarity...
+      const candidates = await retrieveSchema(
+        appPool,
+        source.id,
+        embedding!,
+        config.pipeline.retrievalCandidates,
+      );
+      // ...then rerank down to top-k with an LLM reranker (if enabled + needed).
+      let finalChunks = candidates.slice(0, config.pipeline.retrievalTopK);
+      let reranked = false;
+      if (config.pipeline.rerankEnabled && candidates.length > config.pipeline.retrievalTopK) {
+        const rr = await rerankChunks(subQuestion, candidates, config.pipeline.retrievalTopK);
+        finalChunks = rr.chunks;
+        reranked = rr.usage !== null;
+        if (rr.usage) {
+          usageParts.push(rr.usage);
+          trace.recordGeneration({
+            name: `rerank:${source.id}`,
+            model: llm.chatModel,
+            input: { candidates: candidates.map((c) => c.tableName) },
+            output: { ranked: finalChunks.map((c) => c.tableName) },
+            usage: rr.usage,
+            startTime: rr.startTime,
+            endTime: rr.endTime,
+          });
+        }
+      }
+      const word = source.engine === 'mongodb' ? 'collection' : 'table';
+      const detail = reranked
+        ? `${source.name}: reranked ${candidates.length}→${finalChunks.length} ${word}s`
+        : `${source.name}: ${finalChunks.length} ${word}${finalChunks.length === 1 ? '' : 's'}`;
+      return {
+        value: finalChunks,
+        detail,
+        output: { reranked, chunks: finalChunks.map((c) => ({ entity: c.tableName, distance: Number(c.distance.toFixed(4)) })) },
+      };
+    });
+    if (chunks.length === 0) {
+      throw new PipelineError(`Source "${source.id}" has no indexed schema. Run re-index.`, 'retrieval');
+    }
+
+    const schemaContext = engine.formatSchemaContext(chunks);
+    const allowlist = await engine.getAllowlist();
+    const maxRetries = config.pipeline.selfCorrectMaxRetries;
+    const askText = requiredColumns
+      ? `${subQuestion}\n\nReturn exactly these output columns, aliased exactly as: ${requiredColumns.join(', ')}.`
+      : subQuestion;
+
+    let modelQuery = '';
+    let lastError = '';
+    let attempt = 0;
+
+    for (attempt = 1; attempt <= maxRetries + 1; attempt++) {
+      const isRetry = attempt > 1;
+      const genStage: PipelineStage = isRetry ? 'correction' : 'generation';
+
+      modelQuery = await stage(genStage, async () => {
+        const messages = isRetry
+          ? engine.buildCorrectionMessages(askText, schemaContext, modelQuery, lastError, config.pipeline.maxRowLimit)
+          : engine.buildGenerationMessages(askText, schemaContext, config.pipeline.maxRowLimit);
+        const gen = await generateQuery(messages);
+        usageParts.push(gen.usage);
+        trace.recordGeneration({
+          name: `${genStage}-query:${source.id}`,
+          model: gen.model,
+          input: messages,
+          output: gen.query,
+          usage: gen.usage,
+          startTime: gen.startTime,
+          endTime: gen.endTime,
+          metadata: { attempt, engine: engine.kind, source: source.id },
+        });
+        emit({ type: 'sql', sql: gen.query, attempt });
+        return { value: gen.query, output: { query: gen.query, attempt } };
+      });
+
+      const validation = await stage('validation', async () => {
+        const v = engine.validate(modelQuery, allowlist, config.pipeline.maxRowLimit);
+        return {
+          value: v,
+          detail: v.ok ? (v.cappedApplied ? 'passed (capped)' : 'passed') : 'rejected',
+          output: v.ok ? { executedQuery: v.display, referenced: v.referenced } : { rejected: v.reason },
+        };
+      });
+      if (!validation.ok) {
+        lastError = `Query rejected by the safety validator: ${validation.reason}`;
+        if (attempt <= maxRetries) continue;
+        throw new PipelineError(validation.reason, 'validation');
+      }
+
+      try {
+        const result = await stage('execution', async () => {
+          const r = await engine.execute(validation.query);
+          return { value: r, detail: `${source.name}: ${r.rowCount} rows`, output: { rowCount: r.rowCount } };
+        });
+        return { rows: result.rows, columns: result.columns, display: validation.display, attempts: attempt };
+      } catch (err) {
+        lastError = (err as Error).message;
+        if (attempt <= maxRetries) continue;
+        throw new PipelineError(`Query failed after ${attempt} attempts: ${lastError}`, 'execution');
+      }
+    }
+    throw new PipelineError('Query could not be executed.', 'execution');
+  }
+
+  try {
+    // ---- PLAN (condense follow-ups → embed → decide single vs federated) ---
+    const planning = await stage('routing', async () => {
+      // Conversational memory: rewrite a follow-up into a standalone question.
+      const history = await getHistory(opts.sessionId);
+      const condensed = await condenseQuestion(history, question);
+      const standalone = condensed.standalone;
+      if (condensed.usage) {
+        usageParts.push(condensed.usage);
+        trace.recordGeneration({
+          name: 'condense-question',
+          model: llm.chatModel,
+          input: { question, history: history.map((h) => h.question) },
+          output: standalone,
+          usage: condensed.usage,
+          startTime: condensed.startTime,
+          endTime: condensed.endTime,
+        });
+      }
+
+      const embStart = new Date();
+      const embed = await llm.embed([standalone]);
+      const embEnd = new Date();
+      usageParts.push(embed.usage);
+      trace.recordGeneration({
+        name: 'embed-question',
+        model: embed.model,
+        input: standalone,
+        output: { dimensions: embed.vectors[0]?.length ?? 0 },
+        usage: embed.usage,
+        startTime: embStart,
+        endTime: embEnd,
+      });
+      const embedding = embed.vectors[0];
+      if (!embedding) throw new PipelineError('Failed to embed the question.', 'routing');
+
+      const allSources = await listDataSources(appPool);
+      const plan = await decidePlan(standalone, allSources, forcedSourceId, embedding);
+
+      const stepSources = plan.steps.map((s) => allSources.find((a) => a.id === s.sourceId)!);
+      const federated = plan.steps.length > 1;
+      const engineLabel = federated ? 'federated' : (stepSources[0]?.engine ?? 'postgres');
+      const displayName = federated
+        ? stepSources.map((s) => s.name).join(' + ')
+        : (stepSources[0]?.name ?? 'unknown');
+
+      emit({
+        type: 'route',
+        sourceId: federated ? stepSources.map((s) => s.id).join('+') : stepSources[0]!.id,
+        sourceName: displayName,
+        engine: engineLabel,
+      });
+      return {
+        value: { plan, embedding, stepSources, federated, standalone, rewritten: condensed.rewritten },
+        detail:
+          (condensed.rewritten ? '↻ ' : '') + (federated ? `federated: ${displayName}` : displayName),
+        output: { federated, steps: plan.steps.map((s) => s.sourceId), joinKey: plan.joinKey ?? null, standalone, rewritten: condensed.rewritten },
+      };
+    });
+
+    const { plan, embedding, stepSources, federated, standalone } = planning;
+    const primary = stepSources[0]!;
+    const cacheSourceKey = federated ? '__federated__' : primary.id;
+    // Cache + retrieval key on the standalone (resolved) question.
+    const cacheKey = questionHash(cacheSourceKey, standalone);
+
+    // ---- CACHE ------------------------------------------------------------
+    if (config.pipeline.cacheEnabled) {
+      const cached = await getCachedResult(cacheSourceKey, cacheKey);
+      if (cached) {
+        const parsed = QueryResultSchema.safeParse(cached);
+        if (parsed.success) {
+          const result: QueryResult = { ...parsed.data, cached: true, traceId: trace.id, traceUrl: trace.url };
+          emit({ type: 'rows', columns: result.columns, rows: result.rows, rowCount: result.rowCount, chart: result.chart, chartRequested: result.chartRequested });
+          emit({ type: 'narration', delta: result.summary });
+          emit({ type: 'result', result });
+          await appendTurn(opts.sessionId, { question, summary: result.summary, sourceId: result.sourceId });
+          trace.end({ cached: true, rowCount: result.rowCount });
+          logger.info({ cacheSourceKey }, 'cache hit');
+          return result;
+        }
+      }
+    }
+
+    // ---- EXECUTE (single or federated) ------------------------------------
+    let rows: Row[];
+    let columns: ColumnMeta[];
+    let displayQuery: string;
+
+    if (!federated) {
+      const engine = getEngine(primary);
+      const exec = await executeForSource(primary, engine, standalone, embedding);
+      rows = exec.rows;
+      columns = exec.columns;
+      displayQuery = exec.display;
+    } else {
+      // Run each step's sub-query, then join + aggregate on the app side.
+      const stepResults: StepResult[] = [];
+      const stepDisplays: Array<{ sourceId: string; query: string }> = [];
+      for (let i = 0; i < plan.steps.length; i++) {
+        const step = plan.steps[i]!;
+        const source = stepSources[i]!;
+        const engine = getEngine(source);
+        const exec = await executeForSource(source, engine, step.subQuestion, undefined, step.outputColumns);
+        stepResults.push({ rows: exec.rows, columns: exec.columns });
+        stepDisplays.push({ sourceId: source.id, query: exec.display });
+      }
+      const combined = await stage('execution', async () => {
+        const c = combineFederated(stepResults, plan);
+        return { value: c, detail: `joined ${plan.steps.length} sources → ${c.rows.length} rows`, output: { joinKey: plan.joinKey ?? 'sku', rows: c.rows.length } };
+      });
+      rows = combined.rows;
+      columns = combined.columns;
+      displayQuery = JSON.stringify({ plan, steps: stepDisplays }, null, 2);
+    }
+
+    // ---- Rows + chart ----------------------------------------------------
+    const rowCount = rows.length;
+    const chart = suggestChart(columns, rows);
+    emit({ type: 'rows', columns, rows, rowCount, chart, chartRequested });
+
+    // ---- NARRATE ---------------------------------------------------------
+    const summary = await stage('narration', async () => {
+      const { rows: sanitized, truncated } = sanitizeRowsForNarration(rows);
+      const messages = buildNarrationMessages(standalone, displayQuery, sanitized, rowCount, truncated, primary.currency);
+      const out = await narrate(messages, (delta) => emit({ type: 'narration', delta }));
+      usageParts.push(out.usage);
+      trace.recordGeneration({
+        name: 'narration',
+        model: out.model,
+        input: messages,
+        output: out.text,
+        usage: out.usage,
+        startTime: out.startTime,
+        endTime: out.endTime,
+      });
+      return { value: out.text, output: { summary: out.text } };
+    });
+
+    const usage = sumUsage(usageParts);
+    const result: QueryResult = {
+      question,
+      sourceId: federated ? stepSources.map((s) => s.id).join('+') : primary.id,
+      sourceName: federated ? stepSources.map((s) => s.name).join(' + ') : primary.name,
+      engine: federated ? 'federated' : primary.engine,
+      currency: primary.currency,
+      sql: displayQuery,
+      columns,
+      rows,
+      rowCount,
+      summary,
+      chart,
+      chartRequested,
+      cached: false,
+      attempts: 1,
+      timings,
+      usage,
+      traceId: trace.id,
+      traceUrl: trace.url,
+    };
+
+    if (config.pipeline.cacheEnabled) {
+      await setCachedResult(cacheSourceKey, cacheKey, result, config.pipeline.cacheTtlSeconds).catch((err) =>
+        logger.warn({ err }, 'failed to write query cache'),
+      );
+    }
+
+    // Record this turn in conversation memory (drives follow-up resolution).
+    await appendTurn(opts.sessionId, { question, summary, sourceId: result.sourceId });
+
+    emit({ type: 'result', result });
+    trace.end({ rowCount, federated, costUsd: usage.estimatedCostUsd });
+    logger.info({ federated, sources: stepSources.map((s) => s.id), rowCount, costUsd: usage.estimatedCostUsd }, 'question answered');
+    return result;
+  } catch (err) {
+    const stageTag = err instanceof PipelineError ? err.stage : undefined;
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    emit({ type: 'error', message, ...(stageTag ? { stage: stageTag } : {}) });
+    trace.end({ error: message });
+    logger.error({ err }, 'pipeline failed');
+    throw err;
+  } finally {
+    await observability.flush();
+  }
+
+  /**
+   * Decide the plan: honour a forced source; otherwise ask the planner and fall
+   * back to embedding/LLM routing if planning fails or references a bad source.
+   */
+  async function decidePlan(
+    q: string,
+    allSources: DataSourceRow[],
+    forced: string | undefined,
+    embedding: number[],
+  ): Promise<Plan> {
+    if (forced) {
+      const src = allSources.find((s) => s.id === forced);
+      if (!src) throw new PipelineError(`Unknown data source: "${forced}"`, 'routing');
+      return { steps: [{ sourceId: src.id, subQuestion: q, outputColumns: ['*'] }] };
+    }
+    const described = allSources.filter((s) => s.description);
+    if (described.length >= 1) {
+      try {
+        // Enrich each source with its actual entities + field names so the
+        // planner attributes concepts (e.g. "brand") to the source that has them.
+        const plannerSources = await Promise.all(
+          described.map(async (s) => {
+            const chunks = await listSchemaChunks(appPool, s.id);
+            const entities = chunks
+              .map((c) => `${c.tableName}(${fieldNames(c.metadata).slice(0, 14).join(', ')})`)
+              .join('; ');
+            return {
+              id: s.id,
+              name: s.name,
+              engine: s.engine,
+              description: `${s.description!} — fields available: ${entities}`,
+            };
+          }),
+        );
+        const planned = await runPlanner(llm, q, plannerSources);
+        usageParts.push(planned.usage);
+        trace.recordGeneration({
+          name: 'plan',
+          model: llm.chatModel,
+          input: { question: q, sources: described.map((s) => s.id) },
+          output: planned.plan,
+          usage: planned.usage,
+          startTime: planned.startTime,
+          endTime: planned.endTime,
+        });
+        const valid = planned.plan.steps.every((st) => allSources.some((s) => s.id === st.sourceId));
+        if (valid) return planned.plan;
+      } catch (err) {
+        logger.warn({ err }, 'planner failed; falling back to routing');
+      }
+    }
+    // Fallback: single-source routing.
+    const decision = await routeSource(appPool, llm, q, embedding);
+    if (decision.routerCall) usageParts.push(decision.routerCall.usage);
+    return { steps: [{ sourceId: decision.source.id, subQuestion: q, outputColumns: ['*'] }] };
+  }
+}

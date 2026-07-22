@@ -1,0 +1,120 @@
+import {
+  createTargetPool,
+  introspectSchema,
+  listTableNames,
+  type DataSourceRow,
+  type Pool,
+  type RetrievedChunk,
+  type TableSchema,
+} from '@ttsr/db';
+import type { ChatMessage } from '@ttsr/llm';
+import { config } from '../config.js';
+import { logger } from '../logger.js';
+import { inferColumns } from '../pipeline/chart.js';
+import { executeSql } from '../pipeline/execute.js';
+import {
+  buildCorrectionMessages,
+  buildGenerationMessages,
+  formatSchemaContext,
+} from '../pipeline/prompts.js';
+import { validateSql } from '../pipeline/validate.js';
+import type { Engine, EngineEntity, EngineExecResult, EngineValidation } from './types.js';
+
+/** Render a table's structure into text the describer LLM can summarise. */
+function structuredTable(table: TableSchema): string {
+  const fkByColumn = new Map(table.foreignKeys.map((fk) => [fk.column, fk]));
+  const columns = table.columns
+    .map((c) => {
+      const flags: string[] = [];
+      if (c.isPrimaryKey) flags.push('PK');
+      if (!c.nullable) flags.push('NOT NULL');
+      const fk = fkByColumn.get(c.name);
+      const fkStr = fk ? ` references ${fk.refTable}.${fk.refColumn}` : '';
+      const cmt = c.description ? ` -- ${c.description}` : '';
+      const flagStr = flags.length ? ` [${flags.join(', ')}]` : '';
+      return `  - ${c.name} ${c.dataType}${flagStr}${fkStr}${cmt}`;
+    })
+    .join('\n');
+  const rowNote = table.approxRowCount != null ? ` (~${table.approxRowCount} rows)` : '';
+  const comment = table.description ? `Comment: ${table.description}\n` : '';
+  return `Table "${table.table}"${rowNote}\n${comment}Columns:\n${columns}`;
+}
+
+/** Postgres implementation: SQL generation + AST validation + pg execution. */
+export class PostgresEngine implements Engine {
+  readonly kind = 'postgres' as const;
+  readonly queryLabel = 'SQL';
+  private readonly pool: Pool;
+  private allowlist: Set<string> | null = null;
+
+  constructor(source: DataSourceRow) {
+    this.pool = createTargetPool(source.connectionUrl, {
+      statementTimeoutMs: config.pipeline.statementTimeoutMs,
+    });
+    this.pool.on('error', (err) => logger.error({ err, source: source.id }, 'pg target pool error'));
+  }
+
+  async introspect(): Promise<EngineEntity[]> {
+    const tables = await introspectSchema(this.pool);
+    return tables.map((t) => ({
+      name: t.table,
+      metadata: {
+        columns: t.columns,
+        foreignKeys: t.foreignKeys,
+        approxRowCount: t.approxRowCount,
+      },
+      describeInput: structuredTable(t),
+    }));
+  }
+
+  async getAllowlist(): Promise<Set<string>> {
+    if (!this.allowlist) {
+      const names = await listTableNames(this.pool);
+      this.allowlist = new Set(names.map((n) => n.toLowerCase()));
+    }
+    return this.allowlist;
+  }
+
+  formatSchemaContext(chunks: RetrievedChunk[]): string {
+    return formatSchemaContext(chunks);
+  }
+
+  buildGenerationMessages(question: string, ctx: string, maxRows: number): ChatMessage[] {
+    return buildGenerationMessages(question, ctx, maxRows);
+  }
+
+  buildCorrectionMessages(
+    question: string,
+    ctx: string,
+    previousQuery: string,
+    errorMessage: string,
+    maxRows: number,
+  ): ChatMessage[] {
+    return buildCorrectionMessages(question, ctx, previousQuery, errorMessage, maxRows);
+  }
+
+  validate(rawQuery: string, allowlist: Set<string>, maxRows: number): EngineValidation {
+    const v = validateSql(rawQuery, allowlist, maxRows);
+    if (!v.ok) return { ok: false, reason: v.reason };
+    return {
+      ok: true,
+      query: v.sql,
+      display: v.sql,
+      referenced: v.referencedTables,
+      cappedApplied: v.cappedApplied,
+    };
+  }
+
+  async execute(query: string): Promise<EngineExecResult> {
+    const r = await executeSql(this.pool, query);
+    return { rows: r.rows, columns: inferColumns(r.fields), rowCount: r.rowCount };
+  }
+
+  invalidate(): void {
+    this.allowlist = null;
+  }
+
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
+}

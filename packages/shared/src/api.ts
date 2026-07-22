@@ -1,0 +1,161 @@
+import { z } from 'zod';
+import {
+  ChartSpecSchema,
+  ColumnMetaSchema,
+  PipelineStageSchema,
+  QueryResultSchema,
+  RowSchema,
+} from './pipeline.js';
+
+// ---------------------------------------------------------------------------
+//  Auth
+// ---------------------------------------------------------------------------
+
+export const UserRoleSchema = z.enum(['admin', 'user']);
+export type UserRole = z.infer<typeof UserRoleSchema>;
+
+export const UserSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  name: z.string().nullable(),
+  role: UserRoleSchema,
+  active: z.boolean(),
+});
+export type User = z.infer<typeof UserSchema>;
+
+export const LoginRequestSchema = z.object({
+  email: z.string().email('Enter a valid email'),
+  password: z.string().min(1, 'Password is required'),
+});
+export type LoginRequest = z.infer<typeof LoginRequestSchema>;
+
+export const CreateUserRequestSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
+  name: z.string().optional(),
+  role: UserRoleSchema.default('user'),
+});
+export type CreateUserRequest = z.infer<typeof CreateUserRequestSchema>;
+
+// ---------------------------------------------------------------------------
+//  Requests
+// ---------------------------------------------------------------------------
+
+/** POST /api/ask — submit a natural-language question. */
+export const AskRequestSchema = z.object({
+  question: z.string().min(3, 'Question is too short').max(1000, 'Question is too long'),
+  /** Optional: force a specific data source. If omitted, the router picks one. */
+  sourceId: z.string().optional(),
+});
+export type AskRequest = z.infer<typeof AskRequestSchema>;
+
+/** POST /api/sources/:id/reindex — re-introspect + re-embed a source's schema. */
+export const ReindexParamsSchema = z.object({
+  id: z.string().min(1),
+});
+export type ReindexParams = z.infer<typeof ReindexParamsSchema>;
+
+// ---------------------------------------------------------------------------
+//  Data-source registry (GET /api/sources)
+// ---------------------------------------------------------------------------
+
+/** Query engine backing a data source. */
+export const EngineSchema = z.enum(['postgres', 'mongodb']);
+export type Engine = z.infer<typeof EngineSchema>;
+
+export const DataSourceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  engine: EngineSchema,
+  /** ISO currency symbol for money values in this source, e.g. "₹" or "$". */
+  currency: z.string(),
+  /** Number of schema chunks (tables/collections) currently embedded. */
+  indexedChunks: z.number(),
+  lastIndexedAt: z.string().nullable(),
+});
+export type DataSource = z.infer<typeof DataSourceSchema>;
+
+export const ListSourcesResponseSchema = z.object({
+  sources: z.array(DataSourceSchema),
+});
+export type ListSourcesResponse = z.infer<typeof ListSourcesResponseSchema>;
+
+export const ReindexResponseSchema = z.object({
+  sourceId: z.string(),
+  indexedChunks: z.number(),
+  tookMs: z.number(),
+});
+export type ReindexResponse = z.infer<typeof ReindexResponseSchema>;
+
+// ---------------------------------------------------------------------------
+//  Server-Sent Events streamed from POST /api/ask
+//  Discriminated union on `type`; the client switches on it.
+// ---------------------------------------------------------------------------
+
+/** A pipeline stage started or finished (drives the progress UI). */
+export const StageEventSchema = z.object({
+  type: z.literal('stage'),
+  stage: PipelineStageSchema,
+  status: z.enum(['start', 'end']),
+  detail: z.string().optional(),
+});
+
+/** The (possibly intermediate) SQL the LLM produced, per attempt. */
+export const SqlEventSchema = z.object({
+  type: z.literal('sql'),
+  sql: z.string(),
+  attempt: z.number(),
+});
+
+/** Which source(s) the planner chose. `engine` is "postgres" | "mongodb" |
+ *  "federated" (a cross-source query). */
+export const RouteEventSchema = z.object({
+  type: z.literal('route'),
+  sourceId: z.string(),
+  sourceName: z.string(),
+  engine: z.string(),
+});
+
+/** Partial rows preview as soon as execution succeeds (before narration). */
+export const RowsEventSchema = z.object({
+  type: z.literal('rows'),
+  columns: z.array(ColumnMetaSchema),
+  rows: z.array(RowSchema),
+  rowCount: z.number(),
+  chart: ChartSpecSchema.nullable(),
+  /** True if the user's question explicitly asked for a chart/visualization. */
+  chartRequested: z.boolean(),
+});
+
+/** Streaming tokens of the natural-language summary. */
+export const NarrationDeltaEventSchema = z.object({
+  type: z.literal('narration'),
+  delta: z.string(),
+});
+
+/** Terminal success event carrying the complete result. */
+export const ResultEventSchema = z.object({
+  type: z.literal('result'),
+  result: QueryResultSchema,
+});
+
+/** Terminal failure event. */
+export const ErrorEventSchema = z.object({
+  type: z.literal('error'),
+  message: z.string(),
+  stage: PipelineStageSchema.optional(),
+});
+
+export const StreamEventSchema = z.discriminatedUnion('type', [
+  StageEventSchema,
+  SqlEventSchema,
+  RouteEventSchema,
+  RowsEventSchema,
+  NarrationDeltaEventSchema,
+  ResultEventSchema,
+  ErrorEventSchema,
+]);
+export type StreamEvent = z.infer<typeof StreamEventSchema>;
+
+/** Convenience: the SSE `event:` name we use for all pipeline messages. */
+export const SSE_EVENT_NAME = 'message' as const;

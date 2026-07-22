@@ -1,0 +1,235 @@
+import type pg from 'pg';
+import type { DataSourceRow, RetrievedChunk, SchemaChunkInput } from './types.js';
+import { toVectorLiteral } from './vector.js';
+
+// ---------------------------------------------------------------------------
+//  Data-source registry
+// ---------------------------------------------------------------------------
+
+interface DataSourceDbRow {
+  id: string;
+  name: string;
+  engine: string;
+  currency: string;
+  description: string | null;
+  connection_url: string;
+  last_indexed_at: Date | null;
+}
+
+function mapDataSource(r: DataSourceDbRow): DataSourceRow {
+  return {
+    id: r.id,
+    name: r.name,
+    engine: r.engine === 'mongodb' ? 'mongodb' : 'postgres',
+    currency: r.currency,
+    description: r.description ?? null,
+    connectionUrl: r.connection_url,
+    lastIndexedAt: r.last_indexed_at,
+  };
+}
+
+/** Store the LLM-router description for a source (set during indexing). */
+export async function setSourceDescription(
+  pool: pg.Pool,
+  id: string,
+  description: string,
+): Promise<void> {
+  await pool.query('UPDATE data_sources SET description = $2 WHERE id = $1', [id, description]);
+}
+
+/** Insert or update a registered data source (adding a source is config, not code). */
+export async function upsertDataSource(
+  pool: pg.Pool,
+  input: {
+    id: string;
+    name: string;
+    engine: 'postgres' | 'mongodb';
+    currency: string;
+    connectionUrl: string;
+  },
+): Promise<void> {
+  await pool.query(
+    `INSERT INTO data_sources (id, name, engine, currency, connection_url)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (id) DO UPDATE
+       SET name = EXCLUDED.name,
+           engine = EXCLUDED.engine,
+           currency = EXCLUDED.currency,
+           connection_url = EXCLUDED.connection_url`,
+    [input.id, input.name, input.engine, input.currency, input.connectionUrl],
+  );
+}
+
+export async function getDataSource(
+  pool: pg.Pool,
+  id: string,
+): Promise<DataSourceRow | null> {
+  const { rows } = await pool.query<DataSourceDbRow>(
+    'SELECT * FROM data_sources WHERE id = $1',
+    [id],
+  );
+  return rows[0] ? mapDataSource(rows[0]) : null;
+}
+
+export async function listDataSources(pool: pg.Pool): Promise<DataSourceRow[]> {
+  const { rows } = await pool.query<DataSourceDbRow>(
+    'SELECT * FROM data_sources ORDER BY id',
+  );
+  return rows.map(mapDataSource);
+}
+
+export async function setLastIndexed(
+  pool: pg.Pool,
+  id: string,
+  when: Date,
+): Promise<void> {
+  await pool.query('UPDATE data_sources SET last_indexed_at = $2 WHERE id = $1', [id, when]);
+}
+
+// ---------------------------------------------------------------------------
+//  Schema chunks (the RAG store — only schema metadata, never business data)
+// ---------------------------------------------------------------------------
+
+/** Replace all chunks for a source in one transaction (clean re-index). */
+export async function replaceSchemaChunks(
+  pool: pg.Pool,
+  sourceId: string,
+  chunks: SchemaChunkInput[],
+): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM schema_chunks WHERE source_id = $1', [sourceId]);
+    for (const chunk of chunks) {
+      await client.query(
+        `INSERT INTO schema_chunks (source_id, table_name, content, metadata, embedding)
+         VALUES ($1, $2, $3, $4::jsonb, $5::vector)`,
+        [
+          sourceId,
+          chunk.tableName,
+          chunk.content,
+          JSON.stringify(chunk.metadata),
+          toVectorLiteral(chunk.embedding),
+        ],
+      );
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function countSchemaChunks(pool: pg.Pool, sourceId: string): Promise<number> {
+  const { rows } = await pool.query<{ count: number }>(
+    'SELECT count(*)::int AS count FROM schema_chunks WHERE source_id = $1',
+    [sourceId],
+  );
+  return rows[0]?.count ?? 0;
+}
+
+/** All chunks (name + metadata) for a source — used to build a planner profile. */
+export async function listSchemaChunks(
+  pool: pg.Pool,
+  sourceId: string,
+): Promise<Array<{ tableName: string; metadata: Record<string, unknown> }>> {
+  const { rows } = await pool.query<{ table_name: string; metadata: Record<string, unknown> }>(
+    'SELECT table_name, metadata FROM schema_chunks WHERE source_id = $1 ORDER BY table_name',
+    [sourceId],
+  );
+  return rows.map((r) => ({ tableName: r.table_name, metadata: r.metadata }));
+}
+
+interface ChunkDbRow {
+  table_name: string;
+  content: string;
+  metadata: RetrievedChunk['metadata'];
+  distance: number;
+}
+
+/**
+ * Cosine-similarity search over a source's schema chunks. Returns the top-k
+ * most relevant tables for a question embedding. This is the RAG retrieval step.
+ */
+export async function searchSchemaChunks(
+  pool: pg.Pool,
+  sourceId: string,
+  queryEmbedding: number[],
+  topK: number,
+): Promise<RetrievedChunk[]> {
+  const literal = toVectorLiteral(queryEmbedding);
+  const { rows } = await pool.query<ChunkDbRow>(
+    `SELECT table_name, content, metadata,
+            (embedding <=> $2::vector) AS distance
+       FROM schema_chunks
+      WHERE source_id = $1
+      ORDER BY embedding <=> $2::vector
+      LIMIT $3`,
+    [sourceId, literal, topK],
+  );
+  return rows.map((r) => ({
+    tableName: r.table_name,
+    content: r.content,
+    metadata: r.metadata,
+    distance: Number(r.distance),
+  }));
+}
+
+/**
+ * Best (smallest) distance between a question and any chunk of a source.
+ * Used by the router to score which source a question is about.
+ */
+export async function bestMatchDistance(
+  pool: pg.Pool,
+  sourceId: string,
+  queryEmbedding: number[],
+): Promise<number | null> {
+  const literal = toVectorLiteral(queryEmbedding);
+  const { rows } = await pool.query<{ distance: number }>(
+    `SELECT (embedding <=> $2::vector) AS distance
+       FROM schema_chunks
+      WHERE source_id = $1
+      ORDER BY embedding <=> $2::vector
+      LIMIT 1`,
+    [sourceId, literal],
+  );
+  return rows[0] ? Number(rows[0].distance) : null;
+}
+
+// ---------------------------------------------------------------------------
+//  Query cache (skip the LLM for repeated questions)
+// ---------------------------------------------------------------------------
+
+/** Returns the cached result JSON if present and not older than ttlSeconds. */
+export async function getCachedResult(
+  pool: pg.Pool,
+  sourceId: string,
+  questionHash: string,
+  ttlSeconds: number,
+): Promise<unknown | null> {
+  const { rows } = await pool.query<{ result: unknown }>(
+    `SELECT result FROM query_cache
+      WHERE source_id = $1 AND question_hash = $2
+        AND created_at > now() - ($3 || ' seconds')::interval`,
+    [sourceId, questionHash, String(ttlSeconds)],
+  );
+  return rows[0] ? rows[0].result : null;
+}
+
+export async function setCachedResult(
+  pool: pg.Pool,
+  sourceId: string,
+  questionHash: string,
+  question: string,
+  result: unknown,
+): Promise<void> {
+  await pool.query(
+    `INSERT INTO query_cache (source_id, question_hash, question, result)
+     VALUES ($1, $2, $3, $4::jsonb)
+     ON CONFLICT (source_id, question_hash) DO UPDATE
+       SET result = EXCLUDED.result, question = EXCLUDED.question, created_at = now()`,
+    [sourceId, questionHash, question, JSON.stringify(result)],
+  );
+}

@@ -1,0 +1,100 @@
+import { useState } from 'react';
+import { formatCost, formatMs } from '../format.js';
+import type { Turn } from '../types.js';
+import { PipelineStatus } from './PipelineStatus.js';
+import { ResultChart } from './ResultChart.js';
+import { ResultTable } from './ResultTable.js';
+import { SqlDisclosure } from './SqlDisclosure.js';
+
+function engineLabel(engine?: string): string {
+  if (engine === 'mongodb') return 'MongoDB';
+  if (engine === 'postgres') return 'Postgres';
+  if (engine === 'federated') return 'Federated';
+  return engine ?? '';
+}
+
+function MetaFooter({ turn, isDev }: { turn: Turn; isDev: boolean }) {
+  const r = turn.result;
+  const totalMs = r ? Object.values(r.timings).reduce((a, b) => a + b, 0) : 0;
+  return (
+    <div className="meta">
+      {turn.sourceName && (
+        <span className="meta__source">
+          <span className="dot dot--ok" />
+          {turn.sourceName}
+          {turn.engine && <span className="engine-pill">{engineLabel(turn.engine)}</span>}
+        </span>
+      )}
+      {turn.rowCount !== undefined && (
+        <span className="meta__item">
+          {turn.rowCount} row{turn.rowCount === 1 ? '' : 's'}
+        </span>
+      )}
+      {turn.cached && <span className="badge badge--cache">cached</span>}
+      {turn.attempt > 1 && <span className="badge badge--correct">self-corrected ×{turn.attempt - 1}</span>}
+      {r && <span className="meta__item">{formatMs(totalMs)}</span>}
+      {isDev && r?.usage && r.usage.totalTokens > 0 && (
+        <span className="meta__item">
+          {r.usage.totalTokens} tok · {formatCost(r.usage.estimatedCostUsd)}
+        </span>
+      )}
+      {r?.traceUrl && (
+        <a className="meta__trace" href={r.traceUrl} target="_blank" rel="noreferrer">
+          View trace ↗
+        </a>
+      )}
+    </div>
+  );
+}
+
+export function TurnCard({ turn, isDev }: { turn: Turn; isDev: boolean }) {
+  const [userWantsChart, setUserWantsChart] = useState(false);
+
+  const hasData = turn.rows && turn.columns && turn.rows.length > 0;
+  const chartable = turn.chart && turn.chart.type !== 'none' && hasData;
+  // Charts appear by default only when the question asked; otherwise opt-in.
+  const showChart = chartable && (turn.chartRequested || userWantsChart);
+
+  return (
+    <article className="turn" id={`turn-${turn.id}`}>
+      <div className="turn__question">
+        <p>{turn.question}</p>
+      </div>
+
+      <div className="turn__answer">
+        {turn.status === 'streaming' && <PipelineStatus turn={turn} />}
+
+        {turn.error && (
+          <div className="error-box" role="alert">
+            <strong>Couldn’t answer that.</strong>
+            <span>{turn.error}</span>
+          </div>
+        )}
+
+        {turn.summary && <p className="summary">{turn.summary}</p>}
+
+        {showChart && turn.chart && (
+          <ResultChart chart={turn.chart} columns={turn.columns!} rows={turn.rows!} />
+        )}
+
+        {hasData && <ResultTable columns={turn.columns!} rows={turn.rows!} />}
+
+        {/* Opt-in visualization for non-chart questions. */}
+        {chartable && !showChart && (
+          <button type="button" className="viz-button" onClick={() => setUserWantsChart(true)}>
+            📊 Visualize this
+          </button>
+        )}
+
+        {hasData && turn.rowCount === 0 && <p className="empty">No matching data found.</p>}
+
+        {/* The generated query is hidden from end users; developers can reveal it. */}
+        {isDev && turn.sql && <SqlDisclosure sql={turn.sql} />}
+
+        {(turn.result || turn.sourceName) && turn.status !== 'error' && (
+          <MetaFooter turn={turn} isDev={isDev} />
+        )}
+      </div>
+    </article>
+  );
+}

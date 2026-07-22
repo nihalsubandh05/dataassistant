@@ -1,0 +1,75 @@
+/** Row types for the app database and the introspected target schema. */
+
+export type Engine = 'postgres' | 'mongodb';
+
+export interface DataSourceRow {
+  id: string;
+  name: string;
+  /** Query engine backing this source. */
+  engine: Engine;
+  /** Currency symbol for money values in this source (e.g. "₹" or "$"). */
+  currency: string;
+  /** One-line domain description (generated at index time) for LLM routing. */
+  description: string | null;
+  /** Read-only connection URL/URI to the target database. */
+  connectionUrl: string;
+  lastIndexedAt: Date | null;
+}
+
+export interface ColumnInfo {
+  name: string;
+  /** Postgres data type, e.g. "integer", "numeric(10,2)", "text". */
+  dataType: string;
+  nullable: boolean;
+  isPrimaryKey: boolean;
+  /** COMMENT ON COLUMN text, if any. */
+  description: string | null;
+}
+
+export interface ForeignKeyInfo {
+  column: string;
+  refTable: string;
+  refColumn: string;
+}
+
+/** Full introspected description of one table in the target DB. */
+export interface TableSchema {
+  table: string;
+  /** COMMENT ON TABLE text, if any. */
+  description: string | null;
+  columns: ColumnInfo[];
+  foreignKeys: ForeignKeyInfo[];
+  /** Planner estimate (never a live COUNT — cheap and avoids scanning data). */
+  approxRowCount: number | null;
+}
+
+/**
+ * Postgres-shaped chunk metadata. Stored as generic JSON so each engine can use
+ * its own shape (Mongo stores inferred fields instead of columns/FKs).
+ * Only schema shape is stored — never business data.
+ */
+export interface SchemaChunkMetadata {
+  columns: ColumnInfo[];
+  foreignKeys: ForeignKeyInfo[];
+  approxRowCount: number | null;
+}
+
+/** Engine-agnostic metadata bag persisted with each chunk. */
+export type ChunkMetadata = Record<string, unknown>;
+
+export interface SchemaChunkInput {
+  /** Table (Postgres) or collection (Mongo) name. */
+  tableName: string;
+  /** The natural-language description that gets embedded. */
+  content: string;
+  metadata: ChunkMetadata;
+  embedding: number[];
+}
+
+export interface RetrievedChunk {
+  tableName: string;
+  content: string;
+  metadata: ChunkMetadata;
+  /** Cosine distance to the query embedding (lower = more relevant). */
+  distance: number;
+}

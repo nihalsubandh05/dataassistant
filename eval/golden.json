@@ -1,0 +1,91 @@
+{
+  "description": "Golden questions for the e-commerce database. referenceSql is the known-correct query; the harness compares the pipeline's result SET (order-insensitive, numeric-tolerant) to the reference's, ignoring column names/order.",
+  "questions": [
+    {
+      "id": "count-customers",
+      "question": "How many customers are there in total?",
+      "referenceSql": "SELECT count(*) AS n FROM customers",
+      "sourceId": "sales"
+    },
+    {
+      "id": "count-products",
+      "question": "How many products do we have?",
+      "referenceSql": "SELECT count(*) AS n FROM products",
+      "sourceId": "sales"
+    },
+    {
+      "id": "count-orders",
+      "question": "How many orders have been placed in total?",
+      "referenceSql": "SELECT count(*) AS n FROM orders",
+      "sourceId": "sales"
+    },
+    {
+      "id": "count-order-items",
+      "question": "How many order line items are there in total?",
+      "referenceSql": "SELECT count(*) AS n FROM order_items",
+      "sourceId": "sales"
+    },
+    {
+      "id": "cancelled-orders",
+      "question": "How many orders have a status of cancelled?",
+      "referenceSql": "SELECT count(*) AS n FROM orders WHERE status = 'cancelled'",
+      "sourceId": "sales"
+    },
+    {
+      "id": "distinct-regions",
+      "question": "List the distinct customer regions.",
+      "referenceSql": "SELECT DISTINCT region FROM customers",
+      "sourceId": "sales"
+    },
+    {
+      "id": "category-names",
+      "question": "What are the names of all product categories?",
+      "referenceSql": "SELECT name FROM categories",
+      "sourceId": "sales"
+    },
+    {
+      "id": "distinct-warehouses",
+      "question": "How many distinct warehouses appear in the inventory table?",
+      "referenceSql": "SELECT count(DISTINCT warehouse) AS n FROM inventory",
+      "sourceId": "sales"
+    },
+    {
+      "id": "total-revenue",
+      "question": "What is the total revenue across all order line items, where revenue is quantity times unit_price?",
+      "referenceSql": "SELECT round(sum(quantity * unit_price), 2) AS revenue FROM order_items",
+      "sourceId": "sales"
+    },
+    {
+      "id": "electronics-products",
+      "question": "How many products are in the Electronics category?",
+      "referenceSql": "SELECT count(*) AS n FROM products p JOIN categories c ON c.id = p.category_id WHERE c.name = 'Electronics'",
+      "sourceId": "sales"
+    },
+    {
+      "id": "mongo-count-products",
+      "question": "How many products are in the product catalog?",
+      "sourceId": "catalog",
+      "referenceMongo": { "collection": "products", "pipeline": [{ "$count": "n" }] }
+    },
+    {
+      "id": "mongo-distinct-brands",
+      "question": "How many distinct brands are in the catalog?",
+      "sourceId": "catalog",
+      "referenceMongo": { "collection": "products", "pipeline": [{ "$group": { "_id": "$brand" } }, { "$count": "n" }] }
+    },
+    {
+      "id": "federated-top-brand-revenue",
+      "question": "Which brand generated the highest total sales revenue?",
+      "referenceFederated": {
+        "sql": "SELECT p.sku AS sku, sum(oi.quantity * oi.unit_price) AS revenue FROM order_items oi JOIN products p ON p.id = oi.product_id GROUP BY p.sku",
+        "mongoCollection": "products",
+        "joinKey": "sku",
+        "dimension": "brand",
+        "measureColumn": "revenue",
+        "as": "total_revenue",
+        "descending": true,
+        "limit": 1
+      }
+    }
+  ]
+}

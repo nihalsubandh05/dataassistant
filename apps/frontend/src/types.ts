@@ -1,0 +1,47 @@
+import type { ChartSpec, ColumnMeta, PipelineStage, QueryResult, Row } from '@ttsr/shared';
+
+export type StageState = 'pending' | 'active' | 'done' | 'error';
+
+/** The primary pipeline stages shown in the stepper (correction is inlined). */
+export const DISPLAY_STAGES: PipelineStage[] = [
+  'routing',
+  'retrieval',
+  'generation',
+  'validation',
+  'execution',
+  'narration',
+];
+
+export const STAGE_LABELS: Record<PipelineStage, string> = {
+  routing: 'Routing',
+  retrieval: 'Retrieval',
+  generation: 'Generating SQL',
+  validation: 'Validating',
+  execution: 'Running',
+  correction: 'Self-correcting',
+  narration: 'Summarising',
+};
+
+/** One question and its evolving answer as the stream arrives. */
+export interface Turn {
+  id: string;
+  question: string;
+  sourceName?: string;
+  engine?: string;
+  currency?: string;
+  stageStates: Partial<Record<PipelineStage, StageState>>;
+  sawCorrection: boolean;
+  sql?: string;
+  attempt: number;
+  columns?: ColumnMeta[];
+  rows?: Row[];
+  rowCount?: number;
+  chart?: ChartSpec | null;
+  /** True if the user's question asked for a chart (drives default display). */
+  chartRequested: boolean;
+  summary: string;
+  cached: boolean;
+  result?: QueryResult;
+  error?: string;
+  status: 'streaming' | 'done' | 'error';
+}
