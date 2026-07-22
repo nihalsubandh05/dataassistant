@@ -1,0 +1,28 @@
+{
+  "name": "dataassistant",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Text-to-SQL RAG application — ask questions in English, get SQL, answers, and charts.",
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "eval"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "dev": "npm run dev --workspace apps/backend & npm run dev --workspace apps/frontend",
+    "dev:backend": "npm run dev --workspace apps/backend",
+    "dev:frontend": "npm run dev --workspace apps/frontend",
+    "infra:up": "docker compose -f infra/docker-compose.yml up -d",
+    "infra:down": "docker compose -f infra/docker-compose.yml down",
+    "infra:reset": "docker compose -f infra/docker-compose.yml down -v && docker compose -f infra/docker-compose.yml up -d",
+    "migrate": "npm run migrate --workspace apps/backend",
+    "index": "npm run index --workspace apps/backend",
+    "setup": "npm run infra:up && node scripts/wait-for-db.mjs && npm run migrate && npm run index",
+    "eval": "npm run eval --workspace eval"
+  }
+}
