@@ -981,6 +981,65 @@ body {
 }
 
 /* connector catalog */
+.upload-cta {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  padding: 16px 18px;
+  border: 1px solid var(--accent);
+  background: var(--accent-weak);
+  border-radius: var(--radius);
+  cursor: pointer;
+  font-family: inherit;
+}
+.upload-cta:hover {
+  box-shadow: var(--shadow);
+}
+.upload-cta__icon {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 20px;
+}
+.upload-cta__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.upload-cta__text strong {
+  font-size: 14.5px;
+}
+.connector-or {
+  text-align: center;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-3);
+  position: relative;
+  margin: 4px 0;
+}
+.connector-or::before,
+.connector-or::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: calc(50% - 90px);
+  height: 1px;
+  background: var(--border);
+}
+.connector-or::before {
+  left: 0;
+}
+.connector-or::after {
+  right: 0;
+}
 .connector-group {
   margin-top: 4px;
 }

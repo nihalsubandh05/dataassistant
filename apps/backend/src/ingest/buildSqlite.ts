@@ -7,6 +7,12 @@ export interface BuiltTable {
   rows: number;
 }
 
+// Hard caps so a hostile or pathological file can't exhaust memory/disk. These
+// bound the work regardless of what the (untrusted) file claims to contain.
+const MAX_TABLES = 50;
+const MAX_COLUMNS = 512;
+const MAX_CELL_LEN = 65_535;
+
 /** Turn an arbitrary header/sheet name into a safe SQL identifier. */
 function ident(raw: string, fallback: string, used: Set<string>): string {
   let s = raw
@@ -58,7 +64,8 @@ function coerce(value: string, type: ColType): string | number | null {
     const n = Number.parseFloat(t);
     return Number.isFinite(n) ? n : null;
   }
-  return value;
+  // Cap absurdly long text cells (defends against a single giant field).
+  return value.length > MAX_CELL_LEN ? value.slice(0, MAX_CELL_LEN) : value;
 }
 
 function buildTable(
@@ -69,7 +76,10 @@ function buildTable(
 ): BuiltTable {
   const name = ident(table.name, 'data', tableNames);
   const colUsed = new Set<string>();
-  const cols = table.header.map((h, i) => ident(h, `column_${i + 1}`, colUsed));
+  // Cap width: ignore columns beyond the limit (guards against a header row
+  // that declares an absurd number of columns).
+  const header = table.header.slice(0, MAX_COLUMNS);
+  const cols = header.map((h, i) => ident(h, `column_${i + 1}`, colUsed));
   const types = cols.map((_, i) => inferType(table.rows.map((r) => r[i] ?? '')));
 
   const colDefs = cols.map((c, i) => `"${c}" ${types[i]}`).join(', ');
@@ -99,6 +109,7 @@ export function buildSqliteDatabase(path: string, parsed: ParsedFile, maxRows: n
     const tableNames = new Set<string>();
     return parsed.tables
       .filter((t) => t.header.length > 0)
+      .slice(0, MAX_TABLES)
       .map((t) => buildTable(db, t, tableNames, maxRows));
   } finally {
     db.close();

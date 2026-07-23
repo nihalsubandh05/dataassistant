@@ -199,6 +199,10 @@ const CATEGORY_LABELS: Record<Connector['category'], string> = {
   custom: 'Custom',
 };
 
+// File-based sources are handled by the single "Upload a file" entry, not as
+// cards in the connect-a-service grid.
+const UPLOAD_CATEGORIES: Connector['category'][] = ['file', 'document'];
+
 function ConnectorPicker({
   connectors,
   onPick,
@@ -208,9 +212,13 @@ function ConnectorPicker({
   onPick: (c: Connector) => void;
   onCancel: () => void;
 }) {
+  // The upload button reuses the 'files' connector to trigger the upload form.
+  const fileConnector = connectors.find((c) => c.id === 'files');
+
   const grouped = useMemo(() => {
     const by = new Map<Connector['category'], Connector[]>();
     for (const c of connectors) {
+      if (UPLOAD_CATEGORIES.includes(c.category)) continue;
       const arr = by.get(c.category) ?? [];
       arr.push(c);
       by.set(c.category, arr);
@@ -222,13 +230,29 @@ function ConnectorPicker({
     <div className="settings-section">
       <div className="settings-section__head">
         <div>
-          <h3>Choose a connector</h3>
-          <p className="muted">Connect anything — databases, warehouses, files, APIs, and your own.</p>
+          <h3>Add a data source</h3>
+          <p className="muted">Upload a file, or connect a database, warehouse, or API.</p>
         </div>
         <button type="button" className="btn-ghost" onClick={onCancel}>
           Back
         </button>
       </div>
+
+      {fileConnector && (
+        <button type="button" className="upload-cta" onClick={() => onPick(fileConnector)}>
+          <span className="upload-cta__icon" aria-hidden>
+            ⬆
+          </span>
+          <span className="upload-cta__text">
+            <strong>Upload a file</strong>
+            <span className="muted">
+              CSV, TSV, or Excel — detected and parsed automatically. PDF & Google Sheets coming soon.
+            </span>
+          </span>
+        </button>
+      )}
+
+      <div className="connector-or">or connect a live source</div>
 
       {[...grouped.entries()].map(([category, items]) => (
         <div key={category} className="connector-group">
@@ -442,7 +466,10 @@ function FileUploadForm({ onCancel, onCreated }: { onCancel: () => void; onCreat
       <div className="settings-section__head">
         <div>
           <h3>Upload a file</h3>
-          <p className="muted">CSV, TSV, or Excel (.xlsx). The first row should be column headers.</p>
+          <p className="muted">
+            Drop any data file — the format is detected automatically. Today: CSV, TSV, Excel (first
+            row = column headers). PDF & Google Sheets are coming.
+          </p>
         </div>
         <button type="button" className="btn-ghost" onClick={onCancel}>
           Back
