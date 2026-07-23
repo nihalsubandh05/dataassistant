@@ -107,7 +107,7 @@ export function Sidebar({
               <span className={`role-pill role-pill--${user.role}`}>{user.role}</span>
             </div>
             <div className="account__actions">
-              {user.role === 'admin' && (
+              {(user.role === 'admin' || user.role === 'owner') && (
                 <button type="button" onClick={onManageUsers}>
                   Manage users
                 </button>

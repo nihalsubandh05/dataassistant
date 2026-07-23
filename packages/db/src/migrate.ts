@@ -87,6 +87,70 @@ export async function runMigrations(
         CREATE INDEX IF NOT EXISTS idx_query_cache_lookup
           ON query_cache(source_id, question_hash);`,
     },
+    {
+      // Multi-tenancy: organizations are the tenant boundary.
+      id: '007_organizations',
+      sql: `
+        CREATE TABLE IF NOT EXISTS organizations (
+          id         BIGSERIAL PRIMARY KEY,
+          name       TEXT NOT NULL,
+          slug       TEXT UNIQUE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );`,
+    },
+    {
+      // Membership carries the role (owner | admin | member) per organization.
+      id: '008_org_members',
+      sql: `
+        CREATE TABLE IF NOT EXISTS org_members (
+          id         BIGSERIAL PRIMARY KEY,
+          org_id     BIGINT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+          user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          role       TEXT NOT NULL DEFAULT 'member',
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          UNIQUE (org_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_org_members_user ON org_members(user_id);`,
+    },
+    {
+      // Pending invitations (email-based). Accepted -> a user + membership.
+      id: '009_invitations',
+      sql: `
+        CREATE TABLE IF NOT EXISTS invitations (
+          id         BIGSERIAL PRIMARY KEY,
+          org_id     BIGINT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+          email      TEXT NOT NULL,
+          role       TEXT NOT NULL DEFAULT 'member',
+          token      TEXT NOT NULL UNIQUE,
+          invited_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+          status     TEXT NOT NULL DEFAULT 'pending',
+          expires_at TIMESTAMPTZ NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          UNIQUE (org_id, email)
+        );`,
+    },
+    {
+      // Data sources belong to an organization (tenant isolation).
+      id: '010_data_sources_org',
+      sql: `ALTER TABLE data_sources ADD COLUMN IF NOT EXISTS org_id BIGINT REFERENCES organizations(id);`,
+    },
+    {
+      // Backfill: put any pre-existing users + sources into a Default org so the
+      // single-tenant install keeps working after the multi-tenant upgrade.
+      id: '011_backfill_default_org',
+      sql: `
+        INSERT INTO organizations (name, slug)
+          SELECT 'Default', 'default'
+          WHERE NOT EXISTS (SELECT 1 FROM organizations);
+        UPDATE data_sources
+          SET org_id = (SELECT id FROM organizations ORDER BY id LIMIT 1)
+          WHERE org_id IS NULL;
+        INSERT INTO org_members (org_id, user_id, role)
+          SELECT (SELECT id FROM organizations ORDER BY id LIMIT 1), u.id,
+                 CASE WHEN u.role = 'admin' THEN 'owner' ELSE 'member' END
+          FROM users u
+          WHERE NOT EXISTS (SELECT 1 FROM org_members m WHERE m.user_id = u.id);`,
+    },
   ];
 
   const client = await pool.connect();

@@ -1,7 +1,7 @@
 import { runMigrations, upsertDataSource } from '@ttsr/db';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
-import { seedAdminIfNeeded } from '../services/auth.js';
+import { getOrCreateDefaultOrgId, seedAdminIfNeeded } from '../services/auth.js';
 import { appPool, sources } from '../services/sources.js';
 
 /**
@@ -15,10 +15,14 @@ async function main(): Promise<void> {
   });
   logger.info({ applied: applied.length ? applied : 'none (up to date)' }, 'migrations complete');
 
+  // The default organization owns the seed sources.
+  const orgId = await getOrCreateDefaultOrgId();
+
   // Register the primary Postgres (transactional) source.
   await upsertDataSource(appPool, {
     id: config.db.initialSourceId,
     name: config.db.initialSourceName,
+    orgId,
     engine: 'postgres',
     currency: config.db.initialSourceCurrency,
     connectionUrl: config.db.targetUrl,
@@ -30,6 +34,7 @@ async function main(): Promise<void> {
     await upsertDataSource(appPool, {
       id: config.db.mongoSourceId,
       name: config.db.mongoSourceName,
+      orgId,
       engine: 'mongodb',
       currency: config.db.mongoSourceCurrency,
       connectionUrl: config.db.mongoUrl,

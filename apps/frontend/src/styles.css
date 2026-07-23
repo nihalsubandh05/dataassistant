@@ -695,11 +695,15 @@ body {
   padding: 1px 6px;
   margin-left: auto;
 }
+.role-pill--owner {
+  background: #eae6fb;
+  color: #5b45b8;
+}
 .role-pill--admin {
   background: #fdf4e3;
   color: #9a6a00;
 }
-.role-pill--user {
+.role-pill--member {
   background: #eef2f7;
   color: #55606c;
 }

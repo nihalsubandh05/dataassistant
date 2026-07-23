@@ -9,6 +9,7 @@ import { toVectorLiteral } from './vector.js';
 interface DataSourceDbRow {
   id: string;
   name: string;
+  org_id: string | null;
   engine: string;
   currency: string;
   description: string | null;
@@ -20,6 +21,7 @@ function mapDataSource(r: DataSourceDbRow): DataSourceRow {
   return {
     id: r.id,
     name: r.name,
+    orgId: r.org_id ?? null,
     engine: r.engine,
     currency: r.currency,
     description: r.description ?? null,
@@ -27,6 +29,8 @@ function mapDataSource(r: DataSourceDbRow): DataSourceRow {
     lastIndexedAt: r.last_indexed_at,
   };
 }
+
+const SELECT_SOURCE = `SELECT id, name, org_id::text AS org_id, engine, currency, description, connection_url, last_indexed_at FROM data_sources`;
 
 /** Store the LLM-router description for a source (set during indexing). */
 export async function setSourceDescription(
@@ -43,38 +47,42 @@ export async function upsertDataSource(
   input: {
     id: string;
     name: string;
+    orgId: string;
     engine: string;
     currency: string;
     connectionUrl: string;
   },
 ): Promise<void> {
   await pool.query(
-    `INSERT INTO data_sources (id, name, engine, currency, connection_url)
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO data_sources (id, name, org_id, engine, currency, connection_url)
+     VALUES ($1, $2, $3::bigint, $4, $5, $6)
      ON CONFLICT (id) DO UPDATE
        SET name = EXCLUDED.name,
+           org_id = EXCLUDED.org_id,
            engine = EXCLUDED.engine,
            currency = EXCLUDED.currency,
            connection_url = EXCLUDED.connection_url`,
-    [input.id, input.name, input.engine, input.currency, input.connectionUrl],
+    [input.id, input.name, input.orgId, input.engine, input.currency, input.connectionUrl],
   );
 }
 
+/** Fetch a source by id; if orgId is given, it must belong to that org (isolation). */
 export async function getDataSource(
   pool: pg.Pool,
   id: string,
+  orgId?: string,
 ): Promise<DataSourceRow | null> {
-  const { rows } = await pool.query<DataSourceDbRow>(
-    'SELECT * FROM data_sources WHERE id = $1',
-    [id],
-  );
+  const where = orgId ? 'WHERE id = $1 AND org_id = $2::bigint' : 'WHERE id = $1';
+  const params = orgId ? [id, orgId] : [id];
+  const { rows } = await pool.query<DataSourceDbRow>(`${SELECT_SOURCE} ${where}`, params);
   return rows[0] ? mapDataSource(rows[0]) : null;
 }
 
-export async function listDataSources(pool: pg.Pool): Promise<DataSourceRow[]> {
-  const { rows } = await pool.query<DataSourceDbRow>(
-    'SELECT * FROM data_sources ORDER BY id',
-  );
+/** List sources; scoped to an org when orgId is provided (else all — for scripts). */
+export async function listDataSources(pool: pg.Pool, orgId?: string): Promise<DataSourceRow[]> {
+  const where = orgId ? 'WHERE org_id = $1::bigint' : '';
+  const params = orgId ? [orgId] : [];
+  const { rows } = await pool.query<DataSourceDbRow>(`${SELECT_SOURCE} ${where} ORDER BY id`, params);
   return rows.map(mapDataSource);
 }
 

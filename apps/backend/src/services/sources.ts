@@ -10,8 +10,9 @@ import { config } from '../config.js';
 class SourceManager {
   readonly appPool: Pool = createAppPool(config.db.appUrl);
 
-  async requireSource(sourceId: string): Promise<DataSourceRow> {
-    const source = await getDataSource(this.appPool, sourceId);
+  /** Fetch a source, enforcing org ownership when orgId is provided. */
+  async requireSource(sourceId: string, orgId?: string): Promise<DataSourceRow> {
+    const source = await getDataSource(this.appPool, sourceId, orgId);
     if (!source) throw new Error(`Unknown data source: "${sourceId}"`);
     return source;
   }

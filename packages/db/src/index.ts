@@ -5,3 +5,4 @@ export * from './migrate.js';
 export * from './registry.js';
 export * from './introspect.js';
 export * from './users.js';
+export * from './orgs.js';

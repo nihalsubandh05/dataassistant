@@ -11,17 +11,27 @@ import {
 //  Auth
 // ---------------------------------------------------------------------------
 
-export const UserRoleSchema = z.enum(['admin', 'user']);
+/** Role a user holds within an organization. */
+export const UserRoleSchema = z.enum(['owner', 'admin', 'member']);
 export type UserRole = z.infer<typeof UserRoleSchema>;
 
 export const UserSchema = z.object({
   id: z.string(),
   email: z.string(),
   name: z.string().nullable(),
+  /** The user's role in the active organization. */
   role: UserRoleSchema,
   active: z.boolean(),
 });
 export type User = z.infer<typeof UserSchema>;
+
+/** Summary of an organization the user belongs to. */
+export const OrgSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  role: UserRoleSchema,
+});
+export type OrgSummary = z.infer<typeof OrgSummarySchema>;
 
 export const LoginRequestSchema = z.object({
   email: z.string().email('Enter a valid email'),
@@ -29,11 +39,49 @@ export const LoginRequestSchema = z.object({
 });
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 
+/** Public self-serve signup (cloud): creates an organization + owner. */
+export const SignupRequestSchema = z.object({
+  organizationName: z.string().min(2, 'Organization name is required'),
+  email: z.string().email(),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
+  name: z.string().optional(),
+});
+export type SignupRequest = z.infer<typeof SignupRequestSchema>;
+
+/** First-run setup (self-hosted): create the first admin + organization. */
+export const SetupRequestSchema = SignupRequestSchema;
+export type SetupRequest = z.infer<typeof SetupRequestSchema>;
+
+/** Admin invites a member into the current organization. */
+export const InviteRequestSchema = z.object({
+  email: z.string().email(),
+  role: UserRoleSchema.default('member'),
+});
+export type InviteRequest = z.infer<typeof InviteRequestSchema>;
+
+/** Invitee accepts an invitation and sets their password. */
+export const AcceptInviteRequestSchema = z.object({
+  token: z.string().min(1),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
+  name: z.string().optional(),
+});
+export type AcceptInviteRequest = z.infer<typeof AcceptInviteRequestSchema>;
+
+export const MemberSchema = z.object({
+  userId: z.string(),
+  email: z.string(),
+  name: z.string().nullable(),
+  role: UserRoleSchema,
+  createdAt: z.string(),
+});
+export type Member = z.infer<typeof MemberSchema>;
+
+/** Direct member creation (legacy admin path; invitations are preferred). */
 export const CreateUserRequestSchema = z.object({
   email: z.string().email(),
   password: z.string().min(8, 'Password must be at least 8 characters'),
   name: z.string().optional(),
-  role: UserRoleSchema.default('user'),
+  role: UserRoleSchema.default('member'),
 });
 export type CreateUserRequest = z.infer<typeof CreateUserRequestSchema>;
 
