@@ -1,14 +1,16 @@
-import type { Connector, DataSource, Member, User, UserRole } from '@ttsr/shared';
+import type { Connector, DataSource, Member, SchemaDetailResponse, User, UserRole } from '@ttsr/shared';
 import { useEffect, useMemo, useState } from 'react';
 import type { UploadPreview } from '../api.js';
 import {
   createSource,
   deleteSource,
   fetchSources,
+  getSourceSchema,
   inviteMember,
   listConnectors,
   listMembers,
   previewUpload,
+  reindexSource,
   testSource,
   updateSource,
   uploadSource,
@@ -73,6 +75,7 @@ function SourcesPanel({ onSourcesChanged }: { onSourcesChanged: () => void }) {
   const [picking, setPicking] = useState(false);
   const [selected, setSelected] = useState<Connector | null>(null);
   const [editing, setEditing] = useState<DataSource | null>(null);
+  const [viewing, setViewing] = useState<DataSource | null>(null);
   const [error, setError] = useState('');
 
   const refresh = () => {
@@ -112,6 +115,23 @@ function SourcesPanel({ onSourcesChanged }: { onSourcesChanged: () => void }) {
       <FileUploadForm onCancel={() => setSelected(null)} onCreated={done} />
     ) : (
       <AddSourceForm connector={selected} onCancel={() => setSelected(null)} onCreated={done} />
+    );
+  }
+
+  if (viewing) {
+    return (
+      <SourceDetail
+        source={viewing}
+        onBack={() => setViewing(null)}
+        onEdit={() => {
+          setEditing(viewing);
+          setViewing(null);
+        }}
+        onChanged={() => {
+          refresh();
+          onSourcesChanged();
+        }}
+      />
     );
   }
 
@@ -161,7 +181,7 @@ function SourcesPanel({ onSourcesChanged }: { onSourcesChanged: () => void }) {
         <ul className="source-list">
           {sources.map((s) => (
             <li key={s.id} className="source-list__item">
-              <div className="source-list__main">
+              <button type="button" className="source-list__main source-list__open" onClick={() => setViewing(s)}>
                 <div className="source-list__name">
                   <span className={`dot ${s.indexedChunks > 0 ? 'dot--ok' : 'dot--warn'}`} />
                   {s.name}
@@ -173,10 +193,10 @@ function SourcesPanel({ onSourcesChanged }: { onSourcesChanged: () => void }) {
                   {s.indexedChunks > 0 ? `${s.indexedChunks} tables/collections indexed` : 'not indexed'}
                 </div>
                 {s.instructions && <div className="source-list__desc">“{s.instructions}”</div>}
-              </div>
+              </button>
               <div className="source-list__actions">
-                <button type="button" className="btn-ghost" onClick={() => setEditing(s)}>
-                  Edit
+                <button type="button" className="btn-ghost" onClick={() => setViewing(s)}>
+                  View
                 </button>
                 <button type="button" className="btn-ghost" onClick={() => remove(s.id, s.name)}>
                   Remove
@@ -546,6 +566,119 @@ function FileUploadForm({ onCancel, onCreated }: { onCancel: () => void; onCreat
         </button>
       </div>
     </form>
+  );
+}
+
+function SourceDetail({
+  source,
+  onBack,
+  onEdit,
+  onChanged,
+}: {
+  source: DataSource;
+  onBack: () => void;
+  onEdit: () => void;
+  onChanged: () => void;
+}) {
+  const [detail, setDetail] = useState<SchemaDetailResponse | null>(null);
+  const [error, setError] = useState('');
+  const [reindexing, setReindexing] = useState(false);
+  const [reindexMsg, setReindexMsg] = useState('');
+
+  const load = () => {
+    getSourceSchema(source.id)
+      .then(setDetail)
+      .catch((e) => setError((e as Error).message));
+  };
+  useEffect(load, [source.id]);
+
+  const reindex = async () => {
+    setReindexing(true);
+    setReindexMsg('');
+    setError('');
+    try {
+      const r = await reindexSource(source.id);
+      const parts = [`${r.added} added`, `${r.updated} updated`, `${r.unchanged} unchanged`];
+      if (r.removed > 0) parts.push(`${r.removed} removed`);
+      setReindexMsg(`Re-indexed — ${parts.join(', ')} · ${(r.tookMs / 1000).toFixed(1)}s`);
+      load();
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setReindexing(false);
+    }
+  };
+
+  const lastIndexed = detail?.lastIndexedAt ? new Date(detail.lastIndexedAt).toLocaleString() : 'never';
+
+  return (
+    <div className="settings-section">
+      <div className="settings-section__head">
+        <div>
+          <h3>{source.name}</h3>
+          <p className="muted">{source.connectionSummary || source.engine}</p>
+        </div>
+        <button type="button" className="btn-ghost" onClick={onBack}>
+          Back
+        </button>
+      </div>
+
+      <div className="detail-block">
+        <div className="detail-block__head">
+          <h4>Description</h4>
+          <button type="button" className="btn-ghost" onClick={onEdit}>
+            Edit
+          </button>
+        </div>
+        {source.instructions ? (
+          <p className="detail-text">{source.instructions}</p>
+        ) : (
+          <p className="muted">No description yet — add context to help the assistant answer better.</p>
+        )}
+      </div>
+
+      <div className="detail-block">
+        <div className="detail-block__head">
+          <h4>Indexed schema</h4>
+          <button type="button" className="btn-primary" onClick={reindex} disabled={reindexing}>
+            {reindexing ? 'Re-indexing…' : 'Re-index'}
+          </button>
+        </div>
+        <p className="muted">
+          {detail ? `${detail.tables.length} tables · last indexed ${lastIndexed}` : 'Loading…'}
+        </p>
+        {reindexMsg && <div className="test-result is-ok">{reindexMsg}</div>}
+        {detail?.sourceDescription && (
+          <p className="detail-summary">The assistant sees this source as: “{detail.sourceDescription}”</p>
+        )}
+      </div>
+
+      {error && <div className="settings-error">{error}</div>}
+
+      {detail?.tables.map((t) => (
+        <div key={t.name} className="idx-table">
+          <div className="idx-table__head">
+            <span className="idx-table__name">{t.name}</span>
+            <span className="muted">
+              {t.columns.length} cols
+              {t.approxRowCount != null ? ` · ~${t.approxRowCount.toLocaleString()} rows` : ''}
+            </span>
+          </div>
+          {t.description && <p className="idx-table__desc">{t.description}</p>}
+          <div className="idx-cols">
+            {t.columns.map((c) => (
+              <span key={c.name} className="idx-col">
+                <code>{c.name}</code>
+                <span className="idx-col__type">{c.dataType}</span>
+                {c.isPrimaryKey && <span className="tag tag--beta">PK</span>}
+                {c.references && <span className="idx-col__fk">→ {c.references}</span>}
+              </span>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }
 

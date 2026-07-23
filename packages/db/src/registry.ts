@@ -181,6 +181,58 @@ export async function replaceSchemaChunks(
   }
 }
 
+/** Insert or replace a single table's chunk (incremental re-index). */
+export async function upsertSchemaChunk(
+  pool: pg.Pool,
+  sourceId: string,
+  chunk: SchemaChunkInput,
+): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM schema_chunks WHERE source_id = $1 AND table_name = $2', [
+      sourceId,
+      chunk.tableName,
+    ]);
+    await client.query(
+      `INSERT INTO schema_chunks (source_id, table_name, content, metadata, embedding)
+       VALUES ($1, $2, $3, $4::jsonb, $5::vector)`,
+      [sourceId, chunk.tableName, chunk.content, JSON.stringify(chunk.metadata), toVectorLiteral(chunk.embedding)],
+    );
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** Delete chunks for tables no longer present (keepTableNames = current tables). */
+export async function pruneSchemaChunks(
+  pool: pg.Pool,
+  sourceId: string,
+  keepTableNames: string[],
+): Promise<number> {
+  const { rowCount } = await pool.query(
+    'DELETE FROM schema_chunks WHERE source_id = $1 AND NOT (table_name = ANY($2))',
+    [sourceId, keepTableNames],
+  );
+  return rowCount ?? 0;
+}
+
+/** Full chunk detail (name + description content + metadata) for the admin view. */
+export async function getSchemaChunksDetail(
+  pool: pg.Pool,
+  sourceId: string,
+): Promise<Array<{ tableName: string; content: string; metadata: Record<string, unknown> }>> {
+  const { rows } = await pool.query<{ table_name: string; content: string; metadata: Record<string, unknown> }>(
+    'SELECT table_name, content, metadata FROM schema_chunks WHERE source_id = $1 ORDER BY table_name',
+    [sourceId],
+  );
+  return rows.map((r) => ({ tableName: r.table_name, content: r.content, metadata: r.metadata }));
+}
+
 export async function countSchemaChunks(pool: pg.Pool, sourceId: string): Promise<number> {
   const { rows } = await pool.query<{ count: number }>(
     'SELECT count(*)::int AS count FROM schema_chunks WHERE source_id = $1',
