@@ -1,5 +1,6 @@
 import type { Connector, DataSource, Member, User, UserRole } from '@ttsr/shared';
 import { useEffect, useMemo, useState } from 'react';
+import type { UploadPreview } from '../api.js';
 import {
   createSource,
   deleteSource,
@@ -7,8 +8,10 @@ import {
   inviteMember,
   listConnectors,
   listMembers,
+  previewUpload,
   testSource,
   updateSource,
+  uploadSource,
 } from '../api.js';
 
 interface Props {
@@ -99,17 +102,16 @@ function SourcesPanel({ onSourcesChanged }: { onSourcesChanged: () => void }) {
   };
 
   if (selected) {
-    return (
-      <AddSourceForm
-        connector={selected}
-        onCancel={() => setSelected(null)}
-        onCreated={() => {
-          setSelected(null);
-          setPicking(false);
-          refresh();
-          onSourcesChanged();
-        }}
-      />
+    const done = () => {
+      setSelected(null);
+      setPicking(false);
+      refresh();
+      onSourcesChanged();
+    };
+    return selected.id === 'files' ? (
+      <FileUploadForm onCancel={() => setSelected(null)} onCreated={done} />
+    ) : (
+      <AddSourceForm connector={selected} onCancel={() => setSelected(null)} onCreated={done} />
     );
   }
 
@@ -387,6 +389,133 @@ function AddSourceForm({
         </button>
         <button type="submit" className="btn-primary" disabled={busy !== null}>
           {busy === 'save' ? 'Connecting & indexing…' : 'Add source'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function FileUploadForm({ onCancel, onCreated }: { onCancel: () => void; onCreated: () => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [name, setName] = useState('');
+  const [instructions, setInstructions] = useState('');
+  const [preview, setPreview] = useState<UploadPreview[] | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [busy, setBusy] = useState<'preview' | 'save' | null>(null);
+  const [error, setError] = useState('');
+
+  const choose = async (f: File | null) => {
+    if (!f) return;
+    setFile(f);
+    setName(f.name.replace(/\.[^.]+$/, ''));
+    setPreview(null);
+    setError('');
+    setBusy('preview');
+    try {
+      setPreview(await previewUpload(f));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!file) return;
+    setError('');
+    setBusy('save');
+    try {
+      await uploadSource(file, { name: name || file.name, instructions });
+      onCreated();
+    } catch (e2) {
+      setError((e2 as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const totalRows = preview?.reduce((n, t) => n + t.rows, 0) ?? 0;
+
+  return (
+    <form className="settings-section" onSubmit={save}>
+      <div className="settings-section__head">
+        <div>
+          <h3>Upload a file</h3>
+          <p className="muted">CSV, TSV, or Excel (.xlsx). The first row should be column headers.</p>
+        </div>
+        <button type="button" className="btn-ghost" onClick={onCancel}>
+          Back
+        </button>
+      </div>
+
+      <label
+        className={`dropzone ${dragOver ? 'is-over' : ''}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragOver(false);
+          void choose(e.dataTransfer.files[0] ?? null);
+        }}
+      >
+        <input
+          type="file"
+          accept=".csv,.tsv,.txt,.xlsx"
+          onChange={(e) => void choose(e.target.files?.[0] ?? null)}
+          hidden
+        />
+        {file ? (
+          <div className="dropzone__file">
+            <strong>{file.name}</strong>
+            <span className="muted">{(file.size / 1024).toFixed(0)} KB — click to choose another</span>
+          </div>
+        ) : (
+          <div className="dropzone__prompt">
+            <strong>Drop a file here</strong>
+            <span className="muted">or click to browse — .csv, .tsv, .xlsx</span>
+          </div>
+        )}
+      </label>
+
+      {busy === 'preview' && <div className="muted">Reading file…</div>}
+      {preview && preview.length > 0 && (
+        <div className="test-result is-ok">
+          ✓ Found {preview.length === 1 ? '1 table' : `${preview.length} tables`}, {totalRows.toLocaleString()} rows:
+          {' '}
+          {preview.map((t) => `${t.name} (${t.columns} cols × ${t.rows} rows)`).join(', ')}
+        </div>
+      )}
+
+      {file && (
+        <>
+          <label className="field">
+            Display name
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder={file.name} />
+          </label>
+          <label className="field">
+            Description <span className="field__optional">— optional, helps the assistant</span>
+            <textarea
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              placeholder="What is this data, and how should it be used?"
+              rows={3}
+            />
+            <span className="field__help">
+              The assistant reads this when choosing this source and writing queries.
+            </span>
+          </label>
+        </>
+      )}
+
+      {error && <div className="settings-error">{error}</div>}
+
+      <div className="settings-actions">
+        <button type="submit" className="btn-primary" disabled={!file || busy !== null}>
+          {busy === 'save' ? 'Uploading & indexing…' : 'Add source'}
         </button>
       </div>
     </form>
