@@ -166,6 +166,8 @@ function SourcesPanel({ onSourcesChanged }: { onSourcesChanged: () => void }) {
                   <span className="engine-pill">{s.engine}</span>
                 </div>
                 <div className="muted">
+                  {s.connectionSummary || s.engine}
+                  {' · '}
                   {s.indexedChunks > 0 ? `${s.indexedChunks} tables/collections indexed` : 'not indexed'}
                 </div>
                 {s.instructions && <div className="source-list__desc">“{s.instructions}”</div>}
@@ -269,7 +271,6 @@ function AddSourceForm({
   onCreated: () => void;
 }) {
   const [name, setName] = useState('');
-  const [currency, setCurrency] = useState('$');
   const [instructions, setInstructions] = useState('');
   const [config, setConfig] = useState<Record<string, string>>(
     Object.fromEntries(connector.fields.map((f) => [f.key, f.default ?? ''])),
@@ -284,7 +285,6 @@ function AddSourceForm({
   const request = () => ({
     connectorId: connector.id,
     name: name || connector.name,
-    currency,
     instructions,
     config,
   });
@@ -358,21 +358,17 @@ function AddSourceForm({
         </label>
       ))}
 
-      <label className="field field--narrow">
-        Currency symbol
-        <input value={currency} onChange={(e) => setCurrency(e.target.value)} maxLength={3} />
-      </label>
-
       <label className="field">
         Description <span className="field__optional">— optional, helps the assistant</span>
         <textarea
           value={instructions}
           onChange={(e) => setInstructions(e.target.value)}
-          placeholder="What is this data, and how should it be used? e.g. “Sales orders for the EU region. ‘revenue’ = amount − refunds. Exclude rows where status = 'test'.”"
+          placeholder="What is this data, and how should it be used? e.g. “Support tickets for the EU team. ‘resolved’ means status = 'closed'. Amounts are in EUR.”"
           rows={3}
         />
         <span className="field__help">
-          The assistant reads this when choosing this source and writing queries.
+          The assistant reads this when choosing this source and writing queries — describe the
+          domain, key terms, and any units (currency, etc.).
         </span>
       </label>
 
@@ -407,7 +403,6 @@ function EditSourceForm({
   onSaved: () => void;
 }) {
   const [name, setName] = useState(source.name);
-  const [currency, setCurrency] = useState(source.currency);
   const [instructions, setInstructions] = useState(source.instructions ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -417,7 +412,7 @@ function EditSourceForm({
     setError('');
     setBusy(true);
     try {
-      await updateSource(source.id, { name, currency, instructions });
+      await updateSource(source.id, { name, instructions });
       onSaved();
     } catch (e2) {
       setError((e2 as Error).message);
@@ -431,20 +426,30 @@ function EditSourceForm({
       <div className="settings-section__head">
         <div>
           <h3>Edit {source.name}</h3>
-          <p className="muted">Connection details are set at creation; you can update these fields.</p>
+          <p className="muted">Update the name and description. Connection details are read-only here.</p>
         </div>
         <button type="button" className="btn-ghost" onClick={onCancel}>
           Back
         </button>
       </div>
 
+      <div className="conn-readout">
+        <div className="conn-readout__row">
+          <span className="conn-readout__label">Connector</span>
+          <span className="engine-pill">{source.engine}</span>
+        </div>
+        <div className="conn-readout__row">
+          <span className="conn-readout__label">Connection</span>
+          <code>{source.connectionSummary || '—'}</code>
+        </div>
+        <p className="field__help">
+          The password is hidden. To change the connection, remove this source and add it again.
+        </p>
+      </div>
+
       <label className="field">
         Display name
         <input value={name} onChange={(e) => setName(e.target.value)} required />
-      </label>
-      <label className="field field--narrow">
-        Currency symbol
-        <input value={currency} onChange={(e) => setCurrency(e.target.value)} maxLength={3} />
       </label>
       <label className="field">
         Description <span className="field__optional">— helps the assistant</span>

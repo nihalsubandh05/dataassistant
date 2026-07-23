@@ -28,6 +28,26 @@ function connectionUrlFor(connectorId: string, config: Record<string, string>): 
   return plugin?.buildConnectionString ? plugin.buildConnectionString(config) : (config.connectionUrl ?? '');
 }
 
+/** Hide any password in a connection URL so it is safe to show in the UI. */
+function maskConnectionUrl(url: string): string {
+  if (!url) return '';
+  // scheme://user:password@host…  ->  scheme://user:••••@host…  (sqlite:/path is untouched)
+  return url.replace(/(:\/\/[^:@/]+:)[^@]*(@)/, '$1••••$2');
+}
+
+/** Shape a DataSourceRow into the API response (no secrets, with masked connection). */
+function toApiSource(row: DataSourceRow, indexedChunks: number) {
+  return {
+    id: row.id,
+    name: row.name,
+    engine: row.engine,
+    instructions: row.instructions,
+    connectionSummary: maskConnectionUrl(row.connectionUrl),
+    indexedChunks,
+    lastIndexedAt: row.lastIndexedAt ? row.lastIndexedAt.toISOString() : null,
+  };
+}
+
 /** POST /api/sources/test — verify a connection without saving it. */
 sourcesRouter.post('/sources/test', requireAdmin, async (req, res, next) => {
   try {
@@ -95,17 +115,7 @@ sourcesRouter.post('/sources', requireAdmin, async (req, res, next) => {
     const source = await getDataSource(appPool, id, orgId);
     try {
       const result = await indexSource(source!);
-      res.status(201).json({
-        source: {
-          id,
-          name: parsed.data.name,
-          engine: plugin.id,
-          currency,
-          instructions,
-          indexedChunks: result.indexedChunks,
-          lastIndexedAt: new Date().toISOString(),
-        },
-      });
+      res.status(201).json({ source: toApiSource(source!, result.indexedChunks) });
     } catch (err) {
       // Roll back a source we couldn't connect to / index.
       await deleteDataSource(appPool, id, orgId);
@@ -151,17 +161,7 @@ sourcesRouter.patch('/sources/:id', requireAdmin, async (req, res, next) => {
       res.status(404).json({ error: 'Data source not found' });
       return;
     }
-    res.json({
-      source: {
-        id: updated.id,
-        name: updated.name,
-        engine: updated.engine,
-        currency: updated.currency,
-        instructions: updated.instructions,
-        indexedChunks: await countSchemaChunks(appPool, updated.id),
-        lastIndexedAt: updated.lastIndexedAt ? updated.lastIndexedAt.toISOString() : null,
-      },
-    });
+    res.json({ source: toApiSource(updated, await countSchemaChunks(appPool, updated.id)) });
   } catch (err) {
     next(err);
   }
@@ -172,15 +172,7 @@ sourcesRouter.get('/sources', async (req, res, next) => {
   try {
     const rows = await listDataSources(appPool, await activeOrgId(req));
     const withCounts = await Promise.all(
-      rows.map(async (s) => ({
-        id: s.id,
-        name: s.name,
-        engine: s.engine,
-        currency: s.currency,
-        instructions: s.instructions,
-        indexedChunks: await countSchemaChunks(appPool, s.id),
-        lastIndexedAt: s.lastIndexedAt ? s.lastIndexedAt.toISOString() : null,
-      })),
+      rows.map(async (s) => toApiSource(s, await countSchemaChunks(appPool, s.id))),
     );
     res.json(ListSourcesResponseSchema.parse({ sources: withCounts }));
   } catch (err) {

@@ -115,10 +115,10 @@ export const DataSourceSchema = z.object({
   id: z.string(),
   name: z.string(),
   engine: EngineSchema,
-  /** ISO currency symbol for money values in this source, e.g. "₹" or "$". */
-  currency: z.string(),
   /** Admin-authored notes describing the data and how it should be used. */
   instructions: z.string().nullable(),
+  /** Connection string with any password masked — safe to show in the UI. */
+  connectionSummary: z.string().nullable(),
   /** Number of schema chunks (tables/collections) currently embedded. */
   indexedChunks: z.number(),
   lastIndexedAt: z.string().nullable(),
