@@ -14,6 +14,9 @@ export interface DataSourceRow {
   currency: string;
   /** One-line domain description (generated at index time) for LLM routing. */
   description: string | null;
+  /** Admin-authored notes about this source — extra context the LLM uses when
+   *  routing and generating queries. Never overwritten by indexing. */
+  instructions: string | null;
   /** Read-only connection URL/URI to the target database. */
   connectionUrl: string;
   lastIndexedAt: Date | null;

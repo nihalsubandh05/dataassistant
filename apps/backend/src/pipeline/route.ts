@@ -61,7 +61,11 @@ export async function routeSource(
       const res = await llm.chat({
         messages: buildRoutingMessages(
           question,
-          described.map((s) => ({ id: s.id, name: s.name, description: s.description! })),
+          described.map((s) => ({
+            id: s.id,
+            name: s.name,
+            description: s.instructions ? `${s.description!} Admin notes: ${s.instructions}` : s.description!,
+          })),
         ),
         temperature: 0,
         json: true,

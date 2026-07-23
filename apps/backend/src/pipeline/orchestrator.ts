@@ -157,7 +157,10 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       throw new PipelineError(`Source "${source.id}" has no indexed schema. Run re-index.`, 'retrieval');
     }
 
-    const schemaContext = engine.formatSchemaContext(chunks);
+    const baseContext = engine.formatSchemaContext(chunks);
+    const schemaContext = source.instructions
+      ? `Administrator notes about this data source (use for interpretation, not as SQL):\n${source.instructions}\n\n${baseContext}`
+      : baseContext;
     const allowlist = await engine.getAllowlist();
     const maxRetries = config.pipeline.selfCorrectMaxRetries;
     const askText = requiredColumns
@@ -438,11 +441,12 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
             const entities = chunks
               .map((c) => `${c.tableName}(${fieldNames(c.metadata).slice(0, 14).join(', ')})`)
               .join('; ');
+            const notes = s.instructions ? ` Admin notes: ${s.instructions}` : '';
             return {
               id: s.id,
               name: s.name,
               engine: s.engine,
-              description: `${s.description!} — fields available: ${entities}`,
+              description: `${s.description!}${notes} — fields available: ${entities}`,
             };
           }),
         );

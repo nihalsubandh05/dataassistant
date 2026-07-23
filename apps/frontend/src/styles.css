@@ -832,49 +832,51 @@ body {
 }
 
 /* ---------------------------------------------------------------- settings */
-.settings {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.35);
-  display: grid;
-  place-items: center;
-  z-index: 100;
-  padding: 20px;
+.settings-page {
+  height: 100%;
+  overflow-y: auto;
+  background: var(--sidebar-bg);
 }
-.settings__panel {
-  background: var(--surface);
-  border-radius: var(--radius);
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
-  width: 100%;
-  max-width: 640px;
-  max-height: 88vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.settings__header {
+.settings-page__header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
+  gap: 16px;
+  padding: 14px 24px;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
-.settings__header h2 {
+.settings-page__header h2 {
   margin: 0;
   font-size: 17px;
 }
-.settings__close {
+.settings-page__back {
   background: none;
-  border: none;
-  font-size: 16px;
-  line-height: 1;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-2);
   cursor: pointer;
-  color: var(--text-3);
+  font-family: inherit;
+}
+.settings-page__back:hover {
+  background: var(--accent-weak);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.settings-page__inner {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 8px 24px 40px;
 }
 .settings__tabs {
   display: flex;
   gap: 4px;
-  padding: 10px 20px 0;
+  padding: 10px 0 0;
   border-bottom: 1px solid var(--border);
 }
 .settings__tabs button {
@@ -893,8 +895,7 @@ body {
   border-bottom-color: var(--accent);
 }
 .settings__body {
-  padding: 20px;
-  overflow-y: auto;
+  padding: 20px 0;
 }
 .settings-section {
   display: flex;
@@ -1062,6 +1063,10 @@ body {
   font-size: 12px;
   color: var(--text-3);
 }
+.field__optional {
+  font-weight: 400;
+  color: var(--text-3);
+}
 .test-result {
   border-radius: var(--radius-sm);
   padding: 9px 12px;
@@ -1091,12 +1096,15 @@ body {
 .source-list__item,
 .member-list__item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+}
+.source-list__main {
+  min-width: 0;
 }
 .source-list__name,
 .member-list__name {
@@ -1105,6 +1113,18 @@ body {
   gap: 8px;
   font-weight: 600;
   font-size: 13.5px;
+}
+.source-list__desc {
+  margin-top: 5px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  font-style: italic;
+  max-width: 52ch;
+}
+.source-list__actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 /* invite */

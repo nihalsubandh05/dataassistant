@@ -36,9 +36,18 @@ export function App() {
   const isDev = detectDevMode();
   const messagesRef = useRef<HTMLDivElement>(null);
 
-  // --- routing (no router lib — one special path for invitations) ---
-  const isAcceptInvite = window.location.pathname === '/accept-invite';
+  // --- routing (no router lib — path-based pages: /settings, /accept-invite) ---
+  const [path, setPath] = useState(window.location.pathname);
   const inviteToken = new URLSearchParams(window.location.search).get('token') ?? '';
+  const navigate = (to: string) => {
+    if (window.location.pathname !== to) window.history.pushState({}, '', to);
+    setPath(to);
+  };
+  useEffect(() => {
+    const onPop = () => setPath(window.location.pathname);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   // --- auth ---
   const [user, setUser] = useState<User | null>(null);
@@ -46,7 +55,6 @@ export function App() {
   const [authDisabled, setAuthDisabled] = useState(false);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [signupEnabled, setSignupEnabled] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
 
   useEffect(() => {
     fetchMe()
@@ -86,10 +94,11 @@ export function App() {
   const onLoggedIn = (u: User) => {
     setUser(u);
     setNeedsSetup(false);
-    if (window.location.pathname !== '/') window.history.replaceState({}, '', '/');
+    window.history.replaceState({}, '', '/');
+    setPath('/');
   };
 
-  if (isAcceptInvite && !authed) {
+  if (path === '/accept-invite' && !authed) {
     return <AcceptInvite token={inviteToken} onLoggedIn={onLoggedIn} />;
   }
 
@@ -114,7 +123,22 @@ export function App() {
   const handleLogout = async () => {
     await logout();
     setUser(null);
+    navigate('/');
   };
+
+  // Settings is its own page (role-gated). Guard so a non-admin URL just redirects.
+  if (path === '/settings') {
+    if (user && (user.role === 'owner' || user.role === 'admin')) {
+      return (
+        <Settings user={user} onClose={() => navigate('/')} onSourcesChanged={loadSources} />
+      );
+    }
+    return (
+      <div className="app-loading">
+        Not authorized. <button onClick={() => navigate('/')}>Back to chat</button>
+      </div>
+    );
+  }
 
   return (
     <div className="app">
@@ -127,7 +151,7 @@ export function App() {
         onExample={submit}
         onSelectTurn={selectTurn}
         onLogout={handleLogout}
-        onOpenSettings={() => setShowSettings(true)}
+        onOpenSettings={() => navigate('/settings')}
       />
 
       <main className="main">
@@ -159,14 +183,6 @@ export function App() {
           </button>
         </form>
       </main>
-
-      {showSettings && (
-        <Settings
-          user={user}
-          onClose={() => setShowSettings(false)}
-          onSourcesChanged={loadSources}
-        />
-      )}
     </div>
   );
 }
