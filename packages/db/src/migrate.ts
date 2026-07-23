@@ -151,6 +151,12 @@ export async function runMigrations(
           FROM users u
           WHERE NOT EXISTS (SELECT 1 FROM org_members m WHERE m.user_id = u.id);`,
     },
+    {
+      // Admin-authored notes about a source (extra context for routing + SQL
+      // generation). Distinct from the auto-generated `description`.
+      id: '012_data_sources_instructions',
+      sql: `ALTER TABLE data_sources ADD COLUMN IF NOT EXISTS instructions TEXT;`,
+    },
   ];
 
   const client = await pool.connect();

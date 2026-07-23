@@ -6,6 +6,7 @@ import type {
   Member,
   OrgSummary,
   StreamEvent,
+  UpdateSourceRequest,
   User,
   UserRole,
 } from '@ttsr/shared';
@@ -76,6 +77,17 @@ export function testSource(input: CreateSourceRequest) {
 }
 export function createSource(input: CreateSourceRequest) {
   return post<{ source: DataSource }>('/api/sources', input);
+}
+export async function updateSource(id: string, input: UpdateSourceRequest): Promise<DataSource> {
+  const res = await fetch(`${API_BASE}/api/sources/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as { source?: DataSource; error?: string };
+  if (!res.ok || !data.source) throw new Error(data.error ?? `Failed to update source (${res.status})`);
+  return data.source;
 }
 export async function deleteSource(id: string): Promise<void> {
   const res = await fetch(`${API_BASE}/api/sources/${encodeURIComponent(id)}`, {

@@ -3,6 +3,7 @@ import {
   deleteDataSource,
   getDataSource,
   listDataSources,
+  updateDataSource,
   upsertDataSource,
   type DataSourceRow,
 } from '@ttsr/db';
@@ -11,6 +12,7 @@ import {
   ListSourcesResponseSchema,
   ReindexParamsSchema,
   ReindexResponseSchema,
+  UpdateSourceRequestSchema,
 } from '@ttsr/shared';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
@@ -46,6 +48,7 @@ sourcesRouter.post('/sources/test', requireAdmin, async (req, res, next) => {
       engine: plugin.id,
       currency: parsed.data.currency ?? '$',
       description: null,
+      instructions: null,
       connectionUrl: connectionUrlFor(plugin.id, parsed.data.config),
       lastIndexedAt: null,
     };
@@ -78,6 +81,7 @@ sourcesRouter.post('/sources', requireAdmin, async (req, res, next) => {
     }
     const orgId = await activeOrgId(req);
     const currency = parsed.data.currency ?? '$';
+    const instructions = parsed.data.instructions?.trim() || null;
     const id = `${plugin.id}_${randomUUID().slice(0, 8)}`;
     await upsertDataSource(appPool, {
       id,
@@ -86,6 +90,7 @@ sourcesRouter.post('/sources', requireAdmin, async (req, res, next) => {
       engine: plugin.id,
       currency,
       connectionUrl: connectionUrlFor(plugin.id, parsed.data.config),
+      instructions,
     });
     const source = await getDataSource(appPool, id, orgId);
     try {
@@ -96,6 +101,7 @@ sourcesRouter.post('/sources', requireAdmin, async (req, res, next) => {
           name: parsed.data.name,
           engine: plugin.id,
           currency,
+          instructions,
           indexedChunks: result.indexedChunks,
           lastIndexedAt: new Date().toISOString(),
         },
@@ -127,6 +133,40 @@ sourcesRouter.delete('/sources/:id', requireAdmin, async (req, res, next) => {
   }
 });
 
+/** PATCH /api/sources/:id — edit admin fields (name, currency, description/notes). */
+sourcesRouter.patch('/sources/:id', requireAdmin, async (req, res, next) => {
+  try {
+    const parsed = UpdateSourceRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid request', details: parsed.error.flatten() });
+      return;
+    }
+    const id = req.params.id ?? '';
+    const fields: { name?: string; currency?: string; instructions?: string | null } = {};
+    if (parsed.data.name !== undefined) fields.name = parsed.data.name;
+    if (parsed.data.currency !== undefined) fields.currency = parsed.data.currency;
+    if (parsed.data.instructions !== undefined) fields.instructions = parsed.data.instructions.trim() || null;
+    const updated = await updateDataSource(appPool, id, await activeOrgId(req), fields);
+    if (!updated) {
+      res.status(404).json({ error: 'Data source not found' });
+      return;
+    }
+    res.json({
+      source: {
+        id: updated.id,
+        name: updated.name,
+        engine: updated.engine,
+        currency: updated.currency,
+        instructions: updated.instructions,
+        indexedChunks: await countSchemaChunks(appPool, updated.id),
+        lastIndexedAt: updated.lastIndexedAt ? updated.lastIndexedAt.toISOString() : null,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 /** GET /api/sources — list the current org's data sources with index status. */
 sourcesRouter.get('/sources', async (req, res, next) => {
   try {
@@ -137,6 +177,7 @@ sourcesRouter.get('/sources', async (req, res, next) => {
         name: s.name,
         engine: s.engine,
         currency: s.currency,
+        instructions: s.instructions,
         indexedChunks: await countSchemaChunks(appPool, s.id),
         lastIndexedAt: s.lastIndexedAt ? s.lastIndexedAt.toISOString() : null,
       })),

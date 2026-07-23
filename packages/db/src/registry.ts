@@ -13,6 +13,7 @@ interface DataSourceDbRow {
   engine: string;
   currency: string;
   description: string | null;
+  instructions: string | null;
   connection_url: string;
   last_indexed_at: Date | null;
 }
@@ -25,12 +26,13 @@ function mapDataSource(r: DataSourceDbRow): DataSourceRow {
     engine: r.engine,
     currency: r.currency,
     description: r.description ?? null,
+    instructions: r.instructions ?? null,
     connectionUrl: r.connection_url,
     lastIndexedAt: r.last_indexed_at,
   };
 }
 
-const SELECT_SOURCE = `SELECT id, name, org_id::text AS org_id, engine, currency, description, connection_url, last_indexed_at FROM data_sources`;
+const SELECT_SOURCE = `SELECT id, name, org_id::text AS org_id, engine, currency, description, instructions, connection_url, last_indexed_at FROM data_sources`;
 
 /** Store the LLM-router description for a source (set during indexing). */
 export async function setSourceDescription(
@@ -51,19 +53,59 @@ export async function upsertDataSource(
     engine: string;
     currency: string;
     connectionUrl: string;
+    instructions?: string | null;
   },
 ): Promise<void> {
   await pool.query(
-    `INSERT INTO data_sources (id, name, org_id, engine, currency, connection_url)
-     VALUES ($1, $2, $3::bigint, $4, $5, $6)
+    `INSERT INTO data_sources (id, name, org_id, engine, currency, connection_url, instructions)
+     VALUES ($1, $2, $3::bigint, $4, $5, $6, $7)
      ON CONFLICT (id) DO UPDATE
        SET name = EXCLUDED.name,
            org_id = EXCLUDED.org_id,
            engine = EXCLUDED.engine,
            currency = EXCLUDED.currency,
-           connection_url = EXCLUDED.connection_url`,
-    [input.id, input.name, input.orgId, input.engine, input.currency, input.connectionUrl],
+           connection_url = EXCLUDED.connection_url,
+           instructions = EXCLUDED.instructions`,
+    [
+      input.id,
+      input.name,
+      input.orgId,
+      input.engine,
+      input.currency,
+      input.connectionUrl,
+      input.instructions ?? null,
+    ],
   );
+}
+
+/** Update admin-editable fields of a source (org-scoped). Returns the updated row. */
+export async function updateDataSource(
+  pool: pg.Pool,
+  id: string,
+  orgId: string,
+  fields: { name?: string; currency?: string; instructions?: string | null },
+): Promise<DataSourceRow | null> {
+  const sets: string[] = [];
+  const params: unknown[] = [id, orgId];
+  if (fields.name !== undefined) {
+    params.push(fields.name);
+    sets.push(`name = $${params.length}`);
+  }
+  if (fields.currency !== undefined) {
+    params.push(fields.currency);
+    sets.push(`currency = $${params.length}`);
+  }
+  if (fields.instructions !== undefined) {
+    params.push(fields.instructions);
+    sets.push(`instructions = $${params.length}`);
+  }
+  if (sets.length === 0) return getDataSource(pool, id, orgId);
+  const { rows } = await pool.query<DataSourceDbRow>(
+    `UPDATE data_sources SET ${sets.join(', ')} WHERE id = $1 AND org_id = $2::bigint
+     RETURNING id, name, org_id::text AS org_id, engine, currency, description, instructions, connection_url, last_indexed_at`,
+    params,
+  );
+  return rows[0] ? mapDataSource(rows[0]) : null;
 }
 
 /** Fetch a source by id; if orgId is given, it must belong to that org (isolation). */

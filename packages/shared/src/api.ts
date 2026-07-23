@@ -117,6 +117,8 @@ export const DataSourceSchema = z.object({
   engine: EngineSchema,
   /** ISO currency symbol for money values in this source, e.g. "₹" or "$". */
   currency: z.string(),
+  /** Admin-authored notes describing the data and how it should be used. */
+  instructions: z.string().nullable(),
   /** Number of schema chunks (tables/collections) currently embedded. */
   indexedChunks: z.number(),
   lastIndexedAt: z.string().nullable(),
@@ -161,9 +163,19 @@ export const CreateSourceRequestSchema = z.object({
   connectorId: z.string(),
   name: z.string().min(1, 'Give the source a name'),
   currency: z.string().optional(),
+  /** Admin-authored context about the data — used by the LLM for better answers. */
+  instructions: z.string().optional(),
   config: z.record(z.string(), z.string()).default({}),
 });
 export type CreateSourceRequest = z.infer<typeof CreateSourceRequestSchema>;
+
+/** Edit an existing source's admin-editable fields. */
+export const UpdateSourceRequestSchema = z.object({
+  name: z.string().min(1).optional(),
+  currency: z.string().optional(),
+  instructions: z.string().optional(),
+});
+export type UpdateSourceRequest = z.infer<typeof UpdateSourceRequestSchema>;
 
 // ---------------------------------------------------------------------------
 //  Server-Sent Events streamed from POST /api/ask

@@ -27,6 +27,7 @@ const source: DataSourceRow = {
   engine: 'sqlite',
   currency: '$',
   description: null,
+  instructions: null,
   connectionUrl: `sqlite:${path}`,
   lastIndexedAt: null,
 };

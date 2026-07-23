@@ -8,6 +8,7 @@ import {
   listConnectors,
   listMembers,
   testSource,
+  updateSource,
 } from '../api.js';
 
 interface Props {
@@ -23,15 +24,15 @@ export function Settings({ user, onClose, onSourcesChanged }: Props) {
   const [tab, setTab] = useState<Tab>('sources');
 
   return (
-    <div className="settings" role="dialog" aria-modal="true" aria-label="Settings">
-      <div className="settings__panel">
-        <header className="settings__header">
-          <h2>Settings</h2>
-          <button type="button" className="settings__close" onClick={onClose} aria-label="Close">
-            ✕
-          </button>
-        </header>
+    <div className="settings-page">
+      <header className="settings-page__header">
+        <button type="button" className="settings-page__back" onClick={onClose}>
+          ← Back to chat
+        </button>
+        <h2>Settings</h2>
+      </header>
 
+      <div className="settings-page__inner">
         <nav className="settings__tabs">
           <button
             type="button"
@@ -68,6 +69,7 @@ function SourcesPanel({ onSourcesChanged }: { onSourcesChanged: () => void }) {
   const [connectors, setConnectors] = useState<Connector[]>([]);
   const [picking, setPicking] = useState(false);
   const [selected, setSelected] = useState<Connector | null>(null);
+  const [editing, setEditing] = useState<DataSource | null>(null);
   const [error, setError] = useState('');
 
   const refresh = () => {
@@ -111,6 +113,20 @@ function SourcesPanel({ onSourcesChanged }: { onSourcesChanged: () => void }) {
     );
   }
 
+  if (editing) {
+    return (
+      <EditSourceForm
+        source={editing}
+        onCancel={() => setEditing(null)}
+        onSaved={() => {
+          setEditing(null);
+          refresh();
+          onSourcesChanged();
+        }}
+      />
+    );
+  }
+
   if (picking) {
     return (
       <ConnectorPicker
@@ -143,7 +159,7 @@ function SourcesPanel({ onSourcesChanged }: { onSourcesChanged: () => void }) {
         <ul className="source-list">
           {sources.map((s) => (
             <li key={s.id} className="source-list__item">
-              <div>
+              <div className="source-list__main">
                 <div className="source-list__name">
                   <span className={`dot ${s.indexedChunks > 0 ? 'dot--ok' : 'dot--warn'}`} />
                   {s.name}
@@ -152,10 +168,16 @@ function SourcesPanel({ onSourcesChanged }: { onSourcesChanged: () => void }) {
                 <div className="muted">
                   {s.indexedChunks > 0 ? `${s.indexedChunks} tables/collections indexed` : 'not indexed'}
                 </div>
+                {s.instructions && <div className="source-list__desc">“{s.instructions}”</div>}
               </div>
-              <button type="button" className="btn-ghost" onClick={() => remove(s.id, s.name)}>
-                Remove
-              </button>
+              <div className="source-list__actions">
+                <button type="button" className="btn-ghost" onClick={() => setEditing(s)}>
+                  Edit
+                </button>
+                <button type="button" className="btn-ghost" onClick={() => remove(s.id, s.name)}>
+                  Remove
+                </button>
+              </div>
             </li>
           ))}
         </ul>
@@ -248,6 +270,7 @@ function AddSourceForm({
 }) {
   const [name, setName] = useState('');
   const [currency, setCurrency] = useState('$');
+  const [instructions, setInstructions] = useState('');
   const [config, setConfig] = useState<Record<string, string>>(
     Object.fromEntries(connector.fields.map((f) => [f.key, f.default ?? ''])),
   );
@@ -258,7 +281,13 @@ function AddSourceForm({
   const [error, setError] = useState('');
 
   const setField = (key: string, value: string) => setConfig((c) => ({ ...c, [key]: value }));
-  const request = () => ({ connectorId: connector.id, name: name || connector.name, currency, config });
+  const request = () => ({
+    connectorId: connector.id,
+    name: name || connector.name,
+    currency,
+    instructions,
+    config,
+  });
 
   const runTest = async () => {
     setError('');
@@ -334,6 +363,19 @@ function AddSourceForm({
         <input value={currency} onChange={(e) => setCurrency(e.target.value)} maxLength={3} />
       </label>
 
+      <label className="field">
+        Description <span className="field__optional">— optional, helps the assistant</span>
+        <textarea
+          value={instructions}
+          onChange={(e) => setInstructions(e.target.value)}
+          placeholder="What is this data, and how should it be used? e.g. “Sales orders for the EU region. ‘revenue’ = amount − refunds. Exclude rows where status = 'test'.”"
+          rows={3}
+        />
+        <span className="field__help">
+          The assistant reads this when choosing this source and writing queries.
+        </span>
+      </label>
+
       {testState && (
         <div className={`test-result ${testState.ok ? 'is-ok' : 'is-err'}`}>
           {testState.ok
@@ -349,6 +391,78 @@ function AddSourceForm({
         </button>
         <button type="submit" className="btn-primary" disabled={busy !== null}>
           {busy === 'save' ? 'Connecting & indexing…' : 'Add source'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function EditSourceForm({
+  source,
+  onCancel,
+  onSaved,
+}: {
+  source: DataSource;
+  onCancel: () => void;
+  onSaved: () => void;
+}) {
+  const [name, setName] = useState(source.name);
+  const [currency, setCurrency] = useState(source.currency);
+  const [instructions, setInstructions] = useState(source.instructions ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      await updateSource(source.id, { name, currency, instructions });
+      onSaved();
+    } catch (e2) {
+      setError((e2 as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="settings-section" onSubmit={save}>
+      <div className="settings-section__head">
+        <div>
+          <h3>Edit {source.name}</h3>
+          <p className="muted">Connection details are set at creation; you can update these fields.</p>
+        </div>
+        <button type="button" className="btn-ghost" onClick={onCancel}>
+          Back
+        </button>
+      </div>
+
+      <label className="field">
+        Display name
+        <input value={name} onChange={(e) => setName(e.target.value)} required />
+      </label>
+      <label className="field field--narrow">
+        Currency symbol
+        <input value={currency} onChange={(e) => setCurrency(e.target.value)} maxLength={3} />
+      </label>
+      <label className="field">
+        Description <span className="field__optional">— helps the assistant</span>
+        <textarea
+          value={instructions}
+          onChange={(e) => setInstructions(e.target.value)}
+          placeholder="What is this data, and how should it be used?"
+          rows={4}
+        />
+        <span className="field__help">
+          The assistant reads this when choosing this source and writing queries.
+        </span>
+      </label>
+
+      {error && <div className="settings-error">{error}</div>}
+      <div className="settings-actions">
+        <button type="submit" className="btn-primary" disabled={busy}>
+          {busy ? 'Saving…' : 'Save changes'}
         </button>
       </div>
     </form>
