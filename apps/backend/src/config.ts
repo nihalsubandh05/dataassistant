@@ -75,10 +75,14 @@ const EnvSchema = z.object({
   RATE_LIMIT_MAX: intWithDefault(30),
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error']).default('info'),
 
-  // Auth (email/password login; admin provisions users).
+  // Auth (email/password login; admins invite members into an organization).
   AUTH_ENABLED: boolish(true),
   JWT_SECRET: z.string().default('dev-insecure-change-me'),
   COOKIE_SECURE: boolish(false),
+  // Public self-serve signup (cloud edition). Off for self-hosted.
+  SIGNUP_ENABLED: boolish(false),
+  // Base URL of the app, used to build invitation links.
+  APP_URL: z.string().url().default('http://localhost:5173'),
   // Seed this admin on migrate if it doesn't exist (bootstrap the first login).
   ADMIN_EMAIL: z.string().email().optional(),
   ADMIN_PASSWORD: z.string().optional(),
@@ -148,6 +152,8 @@ function loadConfig() {
       enabled: env.AUTH_ENABLED,
       jwtSecret: env.JWT_SECRET,
       cookieSecure: env.COOKIE_SECURE,
+      signupEnabled: env.SIGNUP_ENABLED,
+      appUrl: env.APP_URL,
       adminEmail: env.ADMIN_EMAIL,
       adminPassword: env.ADMIN_PASSWORD,
     },

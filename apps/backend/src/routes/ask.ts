@@ -1,6 +1,7 @@
 import { AskRequestSchema, type StreamEvent } from '@ttsr/shared';
 import { Router } from 'express';
 import { logger } from '../logger.js';
+import { activeOrgId } from '../middleware/auth.js';
 import { runPipeline } from '../pipeline/orchestrator.js';
 
 export const askRouter = Router();
@@ -43,6 +44,7 @@ askRouter.post('/ask', async (req, res) => {
     await runPipeline({
       question,
       emit,
+      orgId: await activeOrgId(req),
       ...(sourceId ? { forcedSourceId: sourceId } : {}),
       ...(sessionId ? { sessionId } : {}),
     });

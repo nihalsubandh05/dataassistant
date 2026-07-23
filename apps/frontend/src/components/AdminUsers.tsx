@@ -8,7 +8,7 @@ export function AdminUsers({ onClose }: { onClose: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
-  const [role, setRole] = useState<UserRole>('user');
+  const [role, setRole] = useState<UserRole>('member');
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -29,7 +29,7 @@ export function AdminUsers({ onClose }: { onClose: () => void }) {
       setEmail('');
       setPassword('');
       setName('');
-      setRole('user');
+      setRole('member');
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -63,7 +63,7 @@ export function AdminUsers({ onClose }: { onClose: () => void }) {
               required
             />
             <select value={role} onChange={(e) => setRole(e.target.value as UserRole)}>
-              <option value="user">user</option>
+              <option value="member">member</option>
               <option value="admin">admin</option>
             </select>
           </div>

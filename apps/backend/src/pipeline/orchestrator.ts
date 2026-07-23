@@ -32,6 +32,8 @@ import { PipelineError, type Emit } from './types.js';
 
 export interface RunPipelineOptions {
   question: string;
+  /** Organization whose data sources may be used (tenant isolation). */
+  orgId: string;
   forcedSourceId?: string;
   sessionId?: string;
   emit: Emit;
@@ -255,7 +257,7 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       const embedding = embed.vectors[0];
       if (!embedding) throw new PipelineError('Failed to embed the question.', 'routing');
 
-      const allSources = await listDataSources(appPool);
+      const allSources = await listDataSources(appPool, opts.orgId);
       const plan = await decidePlan(standalone, allSources, forcedSourceId, embedding);
 
       const stepSources = plan.steps.map((s) => allSources.find((a) => a.id === s.sourceId)!);
@@ -414,6 +416,12 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
     forced: string | undefined,
     embedding: number[],
   ): Promise<Plan> {
+    if (allSources.length === 0) {
+      throw new PipelineError(
+        'No data sources are connected to this workspace yet. An admin can connect one in Settings.',
+        'routing',
+      );
+    }
     if (forced) {
       const src = allSources.find((s) => s.id === forced);
       if (!src) throw new PipelineError(`Unknown data source: "${forced}"`, 'routing');
@@ -456,7 +464,7 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       }
     }
     // Fallback: single-source routing.
-    const decision = await routeSource(appPool, llm, q, embedding);
+    const decision = await routeSource(appPool, llm, opts.orgId, q, embedding);
     if (decision.routerCall) usageParts.push(decision.routerCall.usage);
     return { steps: [{ sourceId: decision.source.id, subQuestion: q, outputColumns: ['*'] }] };
   }

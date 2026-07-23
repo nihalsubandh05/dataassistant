@@ -23,6 +23,7 @@ seed.close();
 const source: DataSourceRow = {
   id: 'test-sqlite',
   name: 'Test SQLite',
+  orgId: null,
   engine: 'sqlite',
   currency: '$',
   description: null,
@@ -49,8 +50,7 @@ const engine = plugin.create!(source);
 const entities = await engine.introspect();
 ok(entities.length === 2, `introspected 2 tables (${entities.map((e) => e.name).join(', ')})`);
 ok(
-  entities.find((e) => e.name === 'orders')?.metadata &&
-    (entities.find((e) => e.name === 'orders')!.metadata as any).foreignKeys.length === 1,
+  (entities.find((e) => e.name === 'orders')!.metadata as any).foreignKeys.length === 1,
   'discovered the orders → customers foreign key',
 );
 

@@ -2,14 +2,15 @@ import { countSchemaChunks, listDataSources } from '@ttsr/db';
 import { ListSourcesResponseSchema, ReindexParamsSchema, ReindexResponseSchema } from '@ttsr/shared';
 import { Router } from 'express';
 import { indexSource } from '../indexing/indexer.js';
+import { activeOrgId } from '../middleware/auth.js';
 import { appPool, sources } from '../services/sources.js';
 
 export const sourcesRouter = Router();
 
-/** GET /api/sources — list registered data sources with index status. */
-sourcesRouter.get('/sources', async (_req, res, next) => {
+/** GET /api/sources — list the current org's data sources with index status. */
+sourcesRouter.get('/sources', async (req, res, next) => {
   try {
-    const rows = await listDataSources(appPool);
+    const rows = await listDataSources(appPool, await activeOrgId(req));
     const withCounts = await Promise.all(
       rows.map(async (s) => ({
         id: s.id,
@@ -30,7 +31,7 @@ sourcesRouter.get('/sources', async (_req, res, next) => {
 sourcesRouter.post('/sources/:id/reindex', async (req, res, next) => {
   try {
     const { id } = ReindexParamsSchema.parse(req.params);
-    const source = await sources.requireSource(id);
+    const source = await sources.requireSource(id, await activeOrgId(req));
     const result = await indexSource(source);
     res.json(
       ReindexResponseSchema.parse({

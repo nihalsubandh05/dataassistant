@@ -31,18 +31,20 @@ export interface RouteDecision {
 export async function routeSource(
   appPool: Pool,
   llm: LLMProvider,
+  orgId: string,
   question: string,
   questionEmbedding: number[],
   forcedSourceId?: string,
 ): Promise<RouteDecision> {
   if (forcedSourceId) {
-    const source = await getDataSource(appPool, forcedSourceId);
+    // Enforce org ownership on the forced source too.
+    const source = await getDataSource(appPool, forcedSourceId, orgId);
     if (!source) throw new Error(`Unknown data source: "${forcedSourceId}"`);
     return { source, method: 'forced', distance: null, considered: [] };
   }
 
-  const all = await listDataSources(appPool);
-  if (all.length === 0) throw new Error('No data sources are registered. Run indexing first.');
+  const all = await listDataSources(appPool, orgId);
+  if (all.length === 0) throw new Error('No data sources are connected to this workspace yet.');
   if (all.length === 1) return { source: all[0]!, method: 'single', distance: null, considered: [] };
 
   const byId = new Map(all.map((s) => [s.id, s]));

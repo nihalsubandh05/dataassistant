@@ -1,6 +1,7 @@
 import type pg from 'pg';
 
-export type UserRole = 'admin' | 'user';
+/** Role a user holds within an organization. */
+export type UserRole = 'owner' | 'admin' | 'member';
 
 /** Full user row incl. password hash — for verification only, never sent out. */
 export interface UserRow {
@@ -32,7 +33,7 @@ interface UserDbRow {
   created_at: Date;
 }
 
-const asRole = (r: string): UserRole => (r === 'admin' ? 'admin' : 'user');
+const asRole = (r: string): UserRole => (r === 'owner' ? 'owner' : r === 'admin' ? 'admin' : 'member');
 
 function toRow(r: UserDbRow): UserRow {
   return {
@@ -64,7 +65,7 @@ export async function createUser(
     `INSERT INTO users (email, password_hash, name, role)
      VALUES (lower($1), $2, $3, $4)
      RETURNING id::text, email, name, role, active, password_hash, created_at`,
-    [input.email, input.passwordHash, input.name ?? null, input.role ?? 'user'],
+    [input.email, input.passwordHash, input.name ?? null, input.role ?? 'member'],
   );
   return toPublic(rows[0]!);
 }

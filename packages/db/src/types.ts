@@ -6,6 +6,8 @@ export type Engine = string;
 export interface DataSourceRow {
   id: string;
   name: string;
+  /** Organization that owns this source (tenant isolation). */
+  orgId: string | null;
   /** Connector id backing this source. */
   engine: Engine;
   /** Currency symbol for money values in this source (e.g. "₹" or "$"). */
