@@ -4,10 +4,10 @@
 # Multi-stage: build the static SPA, then serve it via nginx. nginx proxies
 # /api to the backend (set BACKEND_URL at runtime) so the browser sees a single
 # origin and the session cookie works.
-FROM node:20-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/shared/package.json ./packages/shared/
 COPY packages/llm/package.json ./packages/llm/
 COPY packages/db/package.json ./packages/db/
