@@ -1,8 +1,9 @@
 import type { DataSource, User } from '@ttsr/shared';
 import { useEffect, useRef, useState } from 'react';
-import { fetchMe, fetchSources, logout } from './api.js';
-import { AdminUsers } from './components/AdminUsers.js';
-import { Login } from './components/Login.js';
+import { fetchMe, fetchSetupStatus, fetchSources, logout } from './api.js';
+import { AcceptInvite } from './components/AcceptInvite.js';
+import { Onboarding } from './components/Onboarding.js';
+import { Settings } from './components/Settings.js';
 import { Sidebar } from './components/Sidebar.js';
 import { TurnCard } from './components/TurnCard.js';
 import { useAsk } from './useAsk.js';
@@ -35,11 +36,17 @@ export function App() {
   const isDev = detectDevMode();
   const messagesRef = useRef<HTMLDivElement>(null);
 
+  // --- routing (no router lib — one special path for invitations) ---
+  const isAcceptInvite = window.location.pathname === '/accept-invite';
+  const inviteToken = new URLSearchParams(window.location.search).get('token') ?? '';
+
   // --- auth ---
   const [user, setUser] = useState<User | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [authDisabled, setAuthDisabled] = useState(false);
-  const [showAdmin, setShowAdmin] = useState(false);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [signupEnabled, setSignupEnabled] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
 
   useEffect(() => {
     fetchMe()
@@ -49,15 +56,25 @@ export function App() {
       })
       .catch(() => setUser(null))
       .finally(() => setAuthChecked(true));
+    fetchSetupStatus()
+      .then((s) => {
+        setNeedsSetup(s.needsSetup);
+        setSignupEnabled(s.signupEnabled);
+      })
+      .catch(() => {});
   }, []);
 
   const authed = Boolean(user) || authDisabled;
 
-  useEffect(() => {
-    if (!authed) return;
+  const loadSources = () => {
     fetchSources()
       .then((r) => setSources(r.sources))
       .catch(() => setSources([]));
+  };
+
+  useEffect(() => {
+    if (!authed) return;
+    loadSources();
   }, [authed]);
 
   useEffect(() => {
@@ -65,8 +82,23 @@ export function App() {
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [turns]);
 
+  // After a successful login/signup/accept, drop back to the app root.
+  const onLoggedIn = (u: User) => {
+    setUser(u);
+    setNeedsSetup(false);
+    if (window.location.pathname !== '/') window.history.replaceState({}, '', '/');
+  };
+
+  if (isAcceptInvite && !authed) {
+    return <AcceptInvite token={inviteToken} onLoggedIn={onLoggedIn} />;
+  }
+
   if (!authChecked) return <div className="app-loading">Loading…</div>;
-  if (!authed) return <Login onLoggedIn={setUser} />;
+  if (!authed) {
+    return (
+      <Onboarding needsSetup={needsSetup} signupEnabled={signupEnabled} onLoggedIn={onLoggedIn} />
+    );
+  }
 
   const submit = (raw: string) => {
     const question = raw.trim();
@@ -95,7 +127,7 @@ export function App() {
         onExample={submit}
         onSelectTurn={selectTurn}
         onLogout={handleLogout}
-        onManageUsers={() => setShowAdmin(true)}
+        onOpenSettings={() => setShowSettings(true)}
       />
 
       <main className="main">
@@ -128,7 +160,13 @@ export function App() {
         </form>
       </main>
 
-      {showAdmin && <AdminUsers onClose={() => setShowAdmin(false)} />}
+      {showSettings && (
+        <Settings
+          user={user}
+          onClose={() => setShowSettings(false)}
+          onSourcesChanged={loadSources}
+        />
+      )}
     </div>
   );
 }

@@ -25,6 +25,15 @@ export function invalidateEngine(sourceId: string): void {
   engines.get(sourceId)?.invalidate();
 }
 
+/** Close and forget a connector (after a source is deleted or failed to create). */
+export function dropEngine(sourceId: string): void {
+  const engine = engines.get(sourceId);
+  if (engine) {
+    void engine.close().catch(() => {});
+    engines.delete(sourceId);
+  }
+}
+
 export async function shutdownEngines(): Promise<void> {
   await Promise.allSettled([...engines.values()].map((e) => e.close()));
   engines.clear();

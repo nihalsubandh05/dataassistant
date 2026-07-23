@@ -10,8 +10,16 @@ export const EXAMPLE_QUESTIONS = [
   'Average discount by product category',
 ];
 
+const ENGINE_LABELS: Record<string, string> = {
+  postgres: 'Postgres',
+  'postgres-compatible': 'Postgres',
+  mongodb: 'MongoDB',
+  sqlite: 'SQLite',
+  mysql: 'MySQL',
+};
+
 function engineLabel(engine: string): string {
-  return engine === 'mongodb' ? 'MongoDB' : 'Postgres';
+  return ENGINE_LABELS[engine] ?? engine;
 }
 
 interface Props {
@@ -23,7 +31,7 @@ interface Props {
   onExample: (q: string) => void;
   onSelectTurn: (id: string) => void;
   onLogout: () => void;
-  onManageUsers: () => void;
+  onOpenSettings: () => void;
 }
 
 export function Sidebar({
@@ -35,7 +43,7 @@ export function Sidebar({
   onExample,
   onSelectTurn,
   onLogout,
-  onManageUsers,
+  onOpenSettings,
 }: Props) {
   return (
     <aside className="sidebar">
@@ -63,7 +71,7 @@ export function Sidebar({
                 <div className="source-card__meta">
                   {s.indexedChunks > 0
                     ? `${s.indexedChunks} ${s.engine === 'mongodb' ? 'collections' : 'tables'} indexed`
-                    : 'not indexed — run npm run index'}
+                    : 'not indexed yet'}
                 </div>
               </div>
             ))}
@@ -108,8 +116,8 @@ export function Sidebar({
             </div>
             <div className="account__actions">
               {(user.role === 'admin' || user.role === 'owner') && (
-                <button type="button" onClick={onManageUsers}>
-                  Manage users
+                <button type="button" onClick={onOpenSettings}>
+                  Settings
                 </button>
               )}
               <button type="button" onClick={onLogout}>

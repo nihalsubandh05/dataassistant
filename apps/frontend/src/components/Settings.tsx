@@ -1,0 +1,456 @@
+import type { Connector, DataSource, Member, User, UserRole } from '@ttsr/shared';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  createSource,
+  deleteSource,
+  fetchSources,
+  inviteMember,
+  listConnectors,
+  listMembers,
+  testSource,
+} from '../api.js';
+
+interface Props {
+  user: User | null;
+  onClose: () => void;
+  /** Called after sources change so the sidebar can refresh. */
+  onSourcesChanged: () => void;
+}
+
+type Tab = 'sources' | 'members';
+
+export function Settings({ user, onClose, onSourcesChanged }: Props) {
+  const [tab, setTab] = useState<Tab>('sources');
+
+  return (
+    <div className="settings" role="dialog" aria-modal="true" aria-label="Settings">
+      <div className="settings__panel">
+        <header className="settings__header">
+          <h2>Settings</h2>
+          <button type="button" className="settings__close" onClick={onClose} aria-label="Close">
+            ✕
+          </button>
+        </header>
+
+        <nav className="settings__tabs">
+          <button
+            type="button"
+            className={tab === 'sources' ? 'is-active' : ''}
+            onClick={() => setTab('sources')}
+          >
+            Data sources
+          </button>
+          <button
+            type="button"
+            className={tab === 'members' ? 'is-active' : ''}
+            onClick={() => setTab('members')}
+          >
+            Members
+          </button>
+        </nav>
+
+        <div className="settings__body">
+          {tab === 'sources' ? (
+            <SourcesPanel onSourcesChanged={onSourcesChanged} />
+          ) : (
+            <MembersPanel user={user} />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// -------------------------------------------------------------------- sources
+
+function SourcesPanel({ onSourcesChanged }: { onSourcesChanged: () => void }) {
+  const [sources, setSources] = useState<DataSource[]>([]);
+  const [connectors, setConnectors] = useState<Connector[]>([]);
+  const [picking, setPicking] = useState(false);
+  const [selected, setSelected] = useState<Connector | null>(null);
+  const [error, setError] = useState('');
+
+  const refresh = () => {
+    fetchSources()
+      .then((r) => setSources(r.sources))
+      .catch((e) => setError((e as Error).message));
+  };
+
+  useEffect(() => {
+    refresh();
+    listConnectors()
+      .then(setConnectors)
+      .catch((e) => setError((e as Error).message));
+  }, []);
+
+  const remove = async (id: string, name: string) => {
+    if (!window.confirm(`Remove “${name}”? This deletes its indexed schema (not the underlying data).`)) {
+      return;
+    }
+    try {
+      await deleteSource(id);
+      refresh();
+      onSourcesChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  if (selected) {
+    return (
+      <AddSourceForm
+        connector={selected}
+        onCancel={() => setSelected(null)}
+        onCreated={() => {
+          setSelected(null);
+          setPicking(false);
+          refresh();
+          onSourcesChanged();
+        }}
+      />
+    );
+  }
+
+  if (picking) {
+    return (
+      <ConnectorPicker
+        connectors={connectors}
+        onPick={(c) => setSelected(c)}
+        onCancel={() => setPicking(false)}
+      />
+    );
+  }
+
+  return (
+    <div className="settings-section">
+      <div className="settings-section__head">
+        <div>
+          <h3>Connected sources</h3>
+          <p className="muted">Everything your team can ask questions about.</p>
+        </div>
+        <button type="button" className="btn-primary" onClick={() => setPicking(true)}>
+          + Add data source
+        </button>
+      </div>
+
+      {error && <div className="settings-error">{error}</div>}
+
+      {sources.length === 0 ? (
+        <div className="settings-empty">
+          <p>No data sources yet. Add one so your team can start asking questions.</p>
+        </div>
+      ) : (
+        <ul className="source-list">
+          {sources.map((s) => (
+            <li key={s.id} className="source-list__item">
+              <div>
+                <div className="source-list__name">
+                  <span className={`dot ${s.indexedChunks > 0 ? 'dot--ok' : 'dot--warn'}`} />
+                  {s.name}
+                  <span className="engine-pill">{s.engine}</span>
+                </div>
+                <div className="muted">
+                  {s.indexedChunks > 0 ? `${s.indexedChunks} tables/collections indexed` : 'not indexed'}
+                </div>
+              </div>
+              <button type="button" className="btn-ghost" onClick={() => remove(s.id, s.name)}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+const CATEGORY_LABELS: Record<Connector['category'], string> = {
+  database: 'Databases',
+  warehouse: 'Data warehouses',
+  file: 'Files & spreadsheets',
+  api: 'APIs',
+  document: 'Documents',
+  custom: 'Custom',
+};
+
+function ConnectorPicker({
+  connectors,
+  onPick,
+  onCancel,
+}: {
+  connectors: Connector[];
+  onPick: (c: Connector) => void;
+  onCancel: () => void;
+}) {
+  const grouped = useMemo(() => {
+    const by = new Map<Connector['category'], Connector[]>();
+    for (const c of connectors) {
+      const arr = by.get(c.category) ?? [];
+      arr.push(c);
+      by.set(c.category, arr);
+    }
+    return by;
+  }, [connectors]);
+
+  return (
+    <div className="settings-section">
+      <div className="settings-section__head">
+        <div>
+          <h3>Choose a connector</h3>
+          <p className="muted">Connect anything — databases, warehouses, files, APIs, and your own.</p>
+        </div>
+        <button type="button" className="btn-ghost" onClick={onCancel}>
+          Back
+        </button>
+      </div>
+
+      {[...grouped.entries()].map(([category, items]) => (
+        <div key={category} className="connector-group">
+          <h4>{CATEGORY_LABELS[category]}</h4>
+          <div className="connector-grid">
+            {items.map((c) => {
+              const soon = c.status === 'coming-soon';
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`connector-card ${soon ? 'is-soon' : ''}`}
+                  disabled={soon}
+                  onClick={() => onPick(c)}
+                >
+                  <div className="connector-card__name">
+                    {c.name}
+                    {c.status !== 'stable' && (
+                      <span className={`tag tag--${c.status}`}>
+                        {c.status === 'coming-soon' ? 'soon' : c.status}
+                      </span>
+                    )}
+                  </div>
+                  <div className="muted">{c.description}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function AddSourceForm({
+  connector,
+  onCancel,
+  onCreated,
+}: {
+  connector: Connector;
+  onCancel: () => void;
+  onCreated: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [currency, setCurrency] = useState('$');
+  const [config, setConfig] = useState<Record<string, string>>(
+    Object.fromEntries(connector.fields.map((f) => [f.key, f.default ?? ''])),
+  );
+  const [testState, setTestState] = useState<{ ok?: boolean; entities?: string[]; error?: string } | null>(
+    null,
+  );
+  const [busy, setBusy] = useState<'test' | 'save' | null>(null);
+  const [error, setError] = useState('');
+
+  const setField = (key: string, value: string) => setConfig((c) => ({ ...c, [key]: value }));
+  const request = () => ({ connectorId: connector.id, name: name || connector.name, currency, config });
+
+  const runTest = async () => {
+    setError('');
+    setTestState(null);
+    setBusy('test');
+    try {
+      setTestState(await testSource(request()));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setBusy('save');
+    try {
+      await createSource(request());
+      onCreated();
+    } catch (e2) {
+      setError((e2 as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <form className="settings-section" onSubmit={save}>
+      <div className="settings-section__head">
+        <div>
+          <h3>Connect {connector.name}</h3>
+          <p className="muted">{connector.description}</p>
+        </div>
+        <button type="button" className="btn-ghost" onClick={onCancel}>
+          Back
+        </button>
+      </div>
+
+      <label className="field">
+        Display name
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder={connector.name} />
+        <span className="field__help">What your team sees in the sidebar.</span>
+      </label>
+
+      {connector.fields.map((f) => (
+        <label key={f.key} className="field">
+          {f.label}
+          {f.type === 'textarea' ? (
+            <textarea
+              value={config[f.key] ?? ''}
+              onChange={(e) => setField(f.key, e.target.value)}
+              placeholder={f.placeholder}
+              required={f.required}
+              rows={3}
+            />
+          ) : (
+            <input
+              type={f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}
+              value={config[f.key] ?? ''}
+              onChange={(e) => setField(f.key, e.target.value)}
+              placeholder={f.placeholder}
+              required={f.required}
+            />
+          )}
+          {f.help && <span className="field__help">{f.help}</span>}
+        </label>
+      ))}
+
+      <label className="field field--narrow">
+        Currency symbol
+        <input value={currency} onChange={(e) => setCurrency(e.target.value)} maxLength={3} />
+      </label>
+
+      {testState && (
+        <div className={`test-result ${testState.ok ? 'is-ok' : 'is-err'}`}>
+          {testState.ok
+            ? `✓ Connected — found ${testState.entities?.length ?? 0} tables/collections.`
+            : `✗ ${testState.error ?? 'Connection failed.'}`}
+        </div>
+      )}
+      {error && <div className="settings-error">{error}</div>}
+
+      <div className="settings-actions">
+        <button type="button" className="btn-ghost" onClick={runTest} disabled={busy !== null}>
+          {busy === 'test' ? 'Testing…' : 'Test connection'}
+        </button>
+        <button type="submit" className="btn-primary" disabled={busy !== null}>
+          {busy === 'save' ? 'Connecting & indexing…' : 'Add source'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// -------------------------------------------------------------------- members
+
+const ROLES: UserRole[] = ['admin', 'member'];
+
+function MembersPanel({ user }: { user: User | null }) {
+  const [members, setMembers] = useState<Member[]>([]);
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState<UserRole>('member');
+  const [inviteUrl, setInviteUrl] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const canManage = user?.role === 'owner' || user?.role === 'admin';
+
+  const refresh = () => {
+    listMembers()
+      .then(setMembers)
+      .catch((e) => setError((e as Error).message));
+  };
+  useEffect(refresh, []);
+
+  const invite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setInviteUrl('');
+    setBusy(true);
+    try {
+      const r = await inviteMember(email, role);
+      setInviteUrl(r.inviteUrl);
+      setEmail('');
+      refresh();
+    } catch (e2) {
+      setError((e2 as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="settings-section">
+      {canManage && (
+        <form className="invite-form" onSubmit={invite}>
+          <h3>Invite a teammate</h3>
+          <div className="invite-form__row">
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="teammate@company.com"
+              required
+            />
+            <select value={role} onChange={(e) => setRole(e.target.value as UserRole)}>
+              {ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+            <button type="submit" className="btn-primary" disabled={busy}>
+              {busy ? 'Inviting…' : 'Send invite'}
+            </button>
+          </div>
+          {inviteUrl && (
+            <div className="invite-link">
+              <p className="muted">
+                Email delivery isn’t configured yet — share this link with your teammate:
+              </p>
+              <div className="invite-link__row">
+                <input readOnly value={inviteUrl} onFocus={(e) => e.target.select()} />
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => void navigator.clipboard?.writeText(inviteUrl)}
+                >
+                  Copy
+                </button>
+              </div>
+            </div>
+          )}
+        </form>
+      )}
+
+      {error && <div className="settings-error">{error}</div>}
+
+      <h3>Members</h3>
+      <ul className="member-list">
+        {members.map((m) => (
+          <li key={m.userId} className="member-list__item">
+            <div>
+              <div className="member-list__name">{m.name || m.email}</div>
+              <div className="muted">{m.email}</div>
+            </div>
+            <span className={`role-pill role-pill--${m.role}`}>{m.role}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
