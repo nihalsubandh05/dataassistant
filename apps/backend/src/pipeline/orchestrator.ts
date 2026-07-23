@@ -348,7 +348,7 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
     // ---- NARRATE ---------------------------------------------------------
     const summary = await stage('narration', async () => {
       const { rows: sanitized, truncated } = sanitizeRowsForNarration(rows);
-      const messages = buildNarrationMessages(standalone, displayQuery, sanitized, rowCount, truncated, primary.currency);
+      const messages = buildNarrationMessages(standalone, displayQuery, sanitized, rowCount, truncated, primary.instructions);
       const out = await narrate(messages, (delta) => emit({ type: 'narration', delta }));
       usageParts.push(out.usage);
       trace.recordGeneration({
