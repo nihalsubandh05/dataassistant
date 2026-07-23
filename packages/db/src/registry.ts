@@ -94,6 +94,15 @@ export async function setLastIndexed(
   await pool.query('UPDATE data_sources SET last_indexed_at = $2 WHERE id = $1', [id, when]);
 }
 
+/** Delete a source (schema chunks cascade). Org-scoped. Returns whether a row was removed. */
+export async function deleteDataSource(pool: pg.Pool, id: string, orgId: string): Promise<boolean> {
+  const { rowCount } = await pool.query('DELETE FROM data_sources WHERE id = $1 AND org_id = $2::bigint', [
+    id,
+    orgId,
+  ]);
+  return (rowCount ?? 0) > 0;
+}
+
 // ---------------------------------------------------------------------------
 //  Schema chunks (the RAG store — only schema metadata, never business data)
 // ---------------------------------------------------------------------------

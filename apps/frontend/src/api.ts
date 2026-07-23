@@ -1,9 +1,89 @@
-import type { CreateUserRequest, ListSourcesResponse, StreamEvent, User } from '@ttsr/shared';
+import type {
+  Connector,
+  CreateSourceRequest,
+  DataSource,
+  ListSourcesResponse,
+  Member,
+  OrgSummary,
+  StreamEvent,
+  User,
+  UserRole,
+} from '@ttsr/shared';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
 
 // All requests send the session cookie.
 const withCreds: RequestInit = { credentials: 'include' };
+
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) throw new Error((data.error as string) ?? `Request failed (${res.status})`);
+  return data as T;
+}
+
+// ---------------------------------------------------------------- onboarding
+export interface SetupStatus {
+  needsSetup: boolean;
+  signupEnabled: boolean;
+}
+export async function fetchSetupStatus(): Promise<SetupStatus> {
+  const res = await fetch(`${API_BASE}/api/auth/setup-status`);
+  if (!res.ok) throw new Error('Could not reach the server');
+  return (await res.json()) as SetupStatus;
+}
+
+export interface AuthResult {
+  user: User;
+  org: OrgSummary;
+}
+export function setupAccount(input: { organizationName: string; email: string; password: string; name?: string }) {
+  return post<AuthResult>('/api/auth/setup', input);
+}
+export function signup(input: { organizationName: string; email: string; password: string; name?: string }) {
+  return post<AuthResult>('/api/auth/signup', input);
+}
+export function acceptInvite(input: { token: string; password: string; name?: string }) {
+  return post<AuthResult>('/api/auth/accept-invite', input);
+}
+
+// -------------------------------------------------------------------- members
+export async function listMembers(): Promise<Member[]> {
+  const res = await fetch(`${API_BASE}/api/auth/members`, withCreds);
+  if (!res.ok) throw new Error(`Failed to load members (${res.status})`);
+  return ((await res.json()) as { members: Member[] }).members;
+}
+export function inviteMember(email: string, role: UserRole) {
+  return post<{ invitation: { email: string; role: UserRole }; inviteUrl: string }>('/api/auth/invitations', {
+    email,
+    role,
+  });
+}
+
+// ----------------------------------------------------------------- connectors
+export async function listConnectors(): Promise<Connector[]> {
+  const res = await fetch(`${API_BASE}/api/connectors`, withCreds);
+  if (!res.ok) throw new Error(`Failed to load connectors (${res.status})`);
+  return ((await res.json()) as { connectors: Connector[] }).connectors;
+}
+export function testSource(input: CreateSourceRequest) {
+  return post<{ ok: boolean; entities?: string[]; error?: string }>('/api/sources/test', input);
+}
+export function createSource(input: CreateSourceRequest) {
+  return post<{ source: DataSource }>('/api/sources', input);
+}
+export async function deleteSource(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/sources/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  });
+  if (!res.ok) throw new Error(`Failed to remove source (${res.status})`);
+}
 
 // -------------------------------------------------------------------- auth
 export interface MeResponse {
@@ -32,24 +112,6 @@ export async function login(email: string, password: string): Promise<User> {
 
 export async function logout(): Promise<void> {
   await fetch(`${API_BASE}/api/auth/logout`, { method: 'POST', credentials: 'include' });
-}
-
-export async function listUsers(): Promise<User[]> {
-  const res = await fetch(`${API_BASE}/api/auth/users`, withCreds);
-  if (!res.ok) throw new Error(`Failed to load users (${res.status})`);
-  return ((await res.json()) as { users: User[] }).users;
-}
-
-export async function createUser(input: CreateUserRequest): Promise<User> {
-  const res = await fetch(`${API_BASE}/api/auth/users`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify(input),
-  });
-  const body = (await res.json().catch(() => ({}))) as { user?: User; error?: string };
-  if (!res.ok || !body.user) throw new Error(body.error ?? 'Failed to create user');
-  return body.user;
 }
 
 /** Fetch the registered data sources (with index status). */

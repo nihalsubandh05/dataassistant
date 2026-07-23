@@ -135,6 +135,36 @@ export const ReindexResponseSchema = z.object({
 });
 export type ReindexResponse = z.infer<typeof ReindexResponseSchema>;
 
+/** A connector type in the catalog (GET /api/connectors). */
+export const ConnectorFieldSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  type: z.enum(['text', 'password', 'number', 'boolean', 'textarea', 'file']),
+  required: z.boolean().optional(),
+  placeholder: z.string().optional(),
+  help: z.string().optional(),
+  default: z.string().optional(),
+});
+export const ConnectorSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  category: z.enum(['database', 'warehouse', 'file', 'api', 'document', 'custom']),
+  mode: z.enum(['structured', 'document', 'api']),
+  status: z.enum(['stable', 'beta', 'coming-soon']),
+  description: z.string(),
+  fields: z.array(ConnectorFieldSchema),
+});
+export type Connector = z.infer<typeof ConnectorSchema>;
+
+/** Create/test a data source from the connection UI. */
+export const CreateSourceRequestSchema = z.object({
+  connectorId: z.string(),
+  name: z.string().min(1, 'Give the source a name'),
+  currency: z.string().optional(),
+  config: z.record(z.string(), z.string()).default({}),
+});
+export type CreateSourceRequest = z.infer<typeof CreateSourceRequestSchema>;
+
 // ---------------------------------------------------------------------------
 //  Server-Sent Events streamed from POST /api/ask
 //  Discriminated union on `type`; the client switches on it.
