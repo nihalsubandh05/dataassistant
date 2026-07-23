@@ -130,10 +130,32 @@ export async function parseUploadedFile(filename: string, buffer: Buffer): Promi
   if (ext === 'xls') {
     throw new UnsupportedFileError('Legacy .xls files are not supported — save as .xlsx or .csv.');
   }
-  if (ext === 'csv' || ext === 'tsv' || ext === 'txt') {
+  if (ext === 'txt') {
+    // Plain text: don't assume a table. Each non-empty line is a row of a
+    // single "content" column, so freeform text is still queryable.
+    const lines = buffer
+      .toString('utf8')
+      .split(/\r?\n/)
+      .filter((l) => l.trim() !== '');
+    if (lines.length === 0) return { tables: [] };
+    return { tables: [{ name: stem, header: ['content'], rows: lines.map((l) => [l]) }] };
+  }
+  if (ext === 'csv' || ext === 'tsv') {
     const delim = ext === 'tsv' ? '\t' : ',';
     const table = toTable(stem, parseDelimited(buffer.toString('utf8'), delim));
     return { tables: table ? [table] : [] };
+  }
+  // Known formats we intend to support but haven't parsed yet — say so clearly.
+  const comingSoon: Record<string, string> = {
+    pdf: 'PDF',
+    parquet: 'Parquet',
+    json: 'JSON',
+    gsheet: 'Google Sheets',
+  };
+  if (comingSoon[ext]) {
+    throw new UnsupportedFileError(
+      `${comingSoon[ext]} files aren't supported yet — coming soon. For now, upload a CSV, TSV, or Excel (.xlsx) file.`,
+    );
   }
   throw new UnsupportedFileError(`Unsupported file type ".${ext}". Upload a .csv, .tsv, or .xlsx file.`);
 }
