@@ -5,6 +5,10 @@ server {
   root /usr/share/nginx/html;
   index index.html;
 
+  # File uploads (CSV/Excel) are sent to /api/sources/upload; allow up to the
+  # backend's 30MB limit (nginx defaults to 1MB, which would 413 real files).
+  client_max_body_size 32m;
+
   # Proxy the API to the backend service (same-origin → session cookie works).
   location /api/ {
     proxy_pass ${BACKEND_URL};

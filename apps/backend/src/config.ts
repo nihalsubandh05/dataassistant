@@ -43,8 +43,9 @@ const EnvSchema = z.object({
 
   // Databases
   APP_DATABASE_URL: z.string().min(1, 'APP_DATABASE_URL is required'),
-  // Primary (Postgres) source — the transactional store.
-  TARGET_DATABASE_URL: z.string().min(1, 'TARGET_DATABASE_URL is required'),
+  // Optional demo Postgres source. Leave unset for a clean install — users add
+  // their own sources through the UI. Only set to seed a sample source on migrate.
+  TARGET_DATABASE_URL: z.string().optional(),
   TARGET_SOURCE_ID: z.string().default('sales'),
   TARGET_SOURCE_NAME: z.string().default('Sales (Postgres)'),
   TARGET_SOURCE_CURRENCY: z.string().default('₹'),
