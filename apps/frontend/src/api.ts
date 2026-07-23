@@ -78,6 +78,36 @@ export function testSource(input: CreateSourceRequest) {
 export function createSource(input: CreateSourceRequest) {
   return post<{ source: DataSource }>('/api/sources', input);
 }
+export interface UploadPreview {
+  name: string;
+  columns: number;
+  rows: number;
+}
+/** Parse an uploaded file without saving it — returns the tables it detected. */
+export async function previewUpload(file: File): Promise<UploadPreview[]> {
+  const url = `${API_BASE}/api/sources/upload?dryRun=1&filename=${encodeURIComponent(file.name)}`;
+  const res = await fetch(url, { method: 'POST', credentials: 'include', body: file });
+  const data = (await res.json().catch(() => ({}))) as { tables?: UploadPreview[]; error?: string };
+  if (!res.ok) throw new Error(data.error ?? `Could not read the file (${res.status})`);
+  return data.tables ?? [];
+}
+/** Upload a file, convert it to a queryable source, and index it. */
+export async function uploadSource(
+  file: File,
+  opts: { name: string; instructions?: string },
+): Promise<DataSource> {
+  const params = new URLSearchParams({ filename: file.name, name: opts.name });
+  if (opts.instructions) params.set('instructions', opts.instructions);
+  const res = await fetch(`${API_BASE}/api/sources/upload?${params.toString()}`, {
+    method: 'POST',
+    credentials: 'include',
+    body: file,
+  });
+  const data = (await res.json().catch(() => ({}))) as { source?: DataSource; error?: string };
+  if (!res.ok || !data.source) throw new Error(data.error ?? `Upload failed (${res.status})`);
+  return data.source;
+}
+
 export async function updateSource(id: string, input: UpdateSourceRequest): Promise<DataSource> {
   const res = await fetch(`${API_BASE}/api/sources/${encodeURIComponent(id)}`, {
     method: 'PATCH',

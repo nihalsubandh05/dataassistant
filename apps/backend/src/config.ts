@@ -86,6 +86,11 @@ const EnvSchema = z.object({
   // Seed this admin on migrate if it doesn't exist (bootstrap the first login).
   ADMIN_EMAIL: z.string().email().optional(),
   ADMIN_PASSWORD: z.string().optional(),
+
+  // Uploaded files (CSV/Excel) are converted to SQLite databases stored here.
+  UPLOAD_DIR: z.string().default('data/uploads'),
+  // Cap on rows ingested from a single uploaded file (guards memory + disk).
+  UPLOAD_MAX_ROWS: intWithDefault(200000),
 });
 
 function loadConfig() {
@@ -156,6 +161,13 @@ function loadConfig() {
       appUrl: env.APP_URL,
       adminEmail: env.ADMIN_EMAIL,
       adminPassword: env.ADMIN_PASSWORD,
+    },
+    uploads: {
+      // Resolve relative to the repo root (backend runs from apps/backend).
+      dir: path.isAbsolute(env.UPLOAD_DIR)
+        ? env.UPLOAD_DIR
+        : path.resolve(here, '../../../', env.UPLOAD_DIR),
+      maxRows: env.UPLOAD_MAX_ROWS,
     },
   };
 }

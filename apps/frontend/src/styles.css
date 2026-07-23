@@ -1156,6 +1156,30 @@ body {
 .conn-readout .field__help {
   margin: 0;
 }
+.dropzone {
+  display: block;
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius);
+  padding: 28px 20px;
+  text-align: center;
+  cursor: pointer;
+  background: var(--sidebar-bg);
+  transition: border-color 0.15s, background 0.15s;
+}
+.dropzone:hover,
+.dropzone.is-over {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+.dropzone__prompt,
+.dropzone__file {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dropzone strong {
+  font-size: 14px;
+}
 
 /* invite */
 .invite-form {

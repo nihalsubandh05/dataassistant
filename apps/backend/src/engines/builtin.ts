@@ -140,12 +140,12 @@ const CONNECTORS: ConnectorPlugin[] = [
   // ------------------------------------------------------------------- files
   {
     id: 'files',
-    name: 'Files — CSV, Excel, Parquet',
+    name: 'Files — CSV & Excel',
     category: 'file',
     mode: 'structured',
-    status: 'coming-soon',
-    description: 'Upload a spreadsheet or data file and query it in SQL (via an embedded engine).',
-    fields: [{ key: 'file', label: 'File (.csv, .xlsx, .parquet)', type: 'file', required: true }],
+    status: 'stable',
+    description: 'Upload a spreadsheet (.csv, .tsv, .xlsx) and ask questions about it — no database needed.',
+    fields: [],
   },
   {
     id: 'google-sheets',

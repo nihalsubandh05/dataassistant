@@ -14,9 +14,14 @@ import {
   ReindexResponseSchema,
   UpdateSourceRequestSchema,
 } from '@ttsr/shared';
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import { config } from '../config.js';
 import { dropEngine, getConnectorPlugin } from '../engines/index.js';
+import { buildSqliteDatabase } from '../ingest/buildSqlite.js';
+import { parseUploadedFile, UnsupportedFileError } from '../ingest/parseFile.js';
 import { indexSource } from '../indexing/indexer.js';
 import { activeOrgId, requireAdmin } from '../middleware/auth.js';
 import { appPool, sources } from '../services/sources.js';
@@ -127,12 +132,100 @@ sourcesRouter.post('/sources', requireAdmin, async (req, res, next) => {
   }
 });
 
+/** Absolute path of the SQLite file backing an uploaded source (if any). */
+function uploadedFilePath(source: DataSourceRow): string | null {
+  if (source.engine !== 'sqlite') return null;
+  const p = source.connectionUrl.replace(/^sqlite:(\/\/)?/i, '');
+  const abs = path.resolve(p);
+  return abs.startsWith(path.resolve(config.uploads.dir)) ? abs : null;
+}
+
+/**
+ * POST /api/sources/upload — upload a CSV/TSV/Excel file, convert it to a
+ * SQLite database, and register + index it as a data source. Send the file as
+ * the raw request body; pass name/filename/instructions as query params.
+ * With ?dryRun=1 it only parses and returns a preview (no source is created).
+ */
+sourcesRouter.post(
+  '/sources/upload',
+  requireAdmin,
+  express.raw({ type: () => true, limit: '30mb' }),
+  async (req, res, next) => {
+    const q = req.query as Record<string, string | undefined>;
+    const filename = (q.filename ?? 'upload.csv').trim();
+    const dryRun = q.dryRun === '1' || q.dryRun === 'true';
+    let dbPath: string | null = null;
+    try {
+      const buffer = req.body as Buffer;
+      if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+        res.status(400).json({ ok: false, error: 'No file was uploaded.' });
+        return;
+      }
+      const parsed = await parseUploadedFile(filename, buffer);
+      const usable = parsed.tables.filter((t) => t.header.length > 0 && t.rows.length > 0);
+      if (usable.length === 0) {
+        res.status(400).json({ ok: false, error: 'No rows found — is the first row a header?' });
+        return;
+      }
+
+      if (dryRun) {
+        const preview = buildSqliteDatabase(':memory:', { tables: usable }, config.uploads.maxRows);
+        res.json({ ok: true, tables: preview });
+        return;
+      }
+
+      const orgId = await activeOrgId(req);
+      const id = `files_${randomUUID().slice(0, 8)}`;
+      const dir = path.join(config.uploads.dir, orgId);
+      mkdirSync(dir, { recursive: true });
+      dbPath = path.join(dir, `${id}.db`);
+      buildSqliteDatabase(dbPath, { tables: usable }, config.uploads.maxRows);
+
+      const name = (q.name ?? filename.replace(/\.[^.]+$/, '')).trim() || 'Uploaded file';
+      const instructions = q.instructions?.trim() || null;
+      await upsertDataSource(appPool, {
+        id,
+        name,
+        orgId,
+        engine: 'sqlite',
+        currency: '$',
+        connectionUrl: `sqlite:${dbPath}`,
+        instructions,
+      });
+      const source = await getDataSource(appPool, id, orgId);
+      try {
+        const result = await indexSource(source!);
+        res.status(201).json({ source: toApiSource(source!, result.indexedChunks) });
+      } catch (err) {
+        await deleteDataSource(appPool, id, orgId);
+        dropEngine(id);
+        if (dbPath) rmSync(dbPath, { force: true });
+        res.status(400).json({ error: `Could not index the file: ${(err as Error).message}` });
+      }
+    } catch (err) {
+      if (dbPath) rmSync(dbPath, { force: true });
+      if (err instanceof UnsupportedFileError) {
+        res.status(400).json({ ok: false, error: err.message });
+        return;
+      }
+      next(err);
+    }
+  },
+);
+
 /** DELETE /api/sources/:id — remove a source (chunks cascade). */
 sourcesRouter.delete('/sources/:id', requireAdmin, async (req, res, next) => {
   try {
     const id = req.params.id ?? '';
-    const removed = await deleteDataSource(appPool, id, await activeOrgId(req));
+    const orgId = await activeOrgId(req);
+    const existing = await getDataSource(appPool, id, orgId);
+    const removed = await deleteDataSource(appPool, id, orgId);
     dropEngine(id);
+    // Clean up the on-disk SQLite file for uploaded sources.
+    if (existing) {
+      const filePath = uploadedFilePath(existing);
+      if (filePath) rmSync(filePath, { force: true });
+    }
     if (!removed) {
       res.status(404).json({ error: 'Data source not found' });
       return;

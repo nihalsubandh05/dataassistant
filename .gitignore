@@ -30,3 +30,6 @@ infra/pgdata/
 
 # eval output
 eval/results/
+
+# Uploaded files converted to SQLite databases
+data/
