@@ -5,6 +5,8 @@ import type {
   ListSourcesResponse,
   Member,
   OrgSummary,
+  ReindexResponse,
+  SchemaDetailResponse,
   StreamEvent,
   UpdateSourceRequest,
   User,
@@ -118,6 +120,20 @@ export async function updateSource(id: string, input: UpdateSourceRequest): Prom
   const data = (await res.json().catch(() => ({}))) as { source?: DataSource; error?: string };
   if (!res.ok || !data.source) throw new Error(data.error ?? `Failed to update source (${res.status})`);
   return data.source;
+}
+/** What the assistant has indexed for a source: tables, columns, descriptions. */
+export async function getSourceSchema(id: string): Promise<SchemaDetailResponse> {
+  const res = await fetch(`${API_BASE}/api/sources/${encodeURIComponent(id)}/schema`, withCreds);
+  if (!res.ok) throw new Error(`Failed to load schema (${res.status})`);
+  return (await res.json()) as SchemaDetailResponse;
+}
+/** Re-index a source (incremental — only changed tables are re-embedded). */
+export async function reindexSource(id: string, force = false): Promise<ReindexResponse> {
+  const url = `${API_BASE}/api/sources/${encodeURIComponent(id)}/reindex${force ? '?force=1' : ''}`;
+  const res = await fetch(url, { method: 'POST', credentials: 'include' });
+  const data = (await res.json().catch(() => ({}))) as ReindexResponse & { error?: string };
+  if (!res.ok) throw new Error(data.error ?? `Re-index failed (${res.status})`);
+  return data;
 }
 export async function deleteSource(id: string): Promise<void> {
   const res = await fetch(`${API_BASE}/api/sources/${encodeURIComponent(id)}`, {

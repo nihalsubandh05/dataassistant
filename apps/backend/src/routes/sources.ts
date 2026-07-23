@@ -2,6 +2,7 @@ import {
   countSchemaChunks,
   deleteDataSource,
   getDataSource,
+  getSchemaChunksDetail,
   listDataSources,
   updateDataSource,
   upsertDataSource,
@@ -12,6 +13,7 @@ import {
   ListSourcesResponseSchema,
   ReindexParamsSchema,
   ReindexResponseSchema,
+  SchemaDetailResponseSchema,
   UpdateSourceRequestSchema,
 } from '@ttsr/shared';
 import express, { Router } from 'express';
@@ -23,6 +25,7 @@ import { dropEngine, getConnectorPlugin } from '../engines/index.js';
 import { buildSqliteDatabase } from '../ingest/buildSqlite.js';
 import { parseUploadedFile, UnsupportedFileError } from '../ingest/parseFile.js';
 import { indexSource } from '../indexing/indexer.js';
+import { normalizeSchemaMetadata } from '../indexing/schemaMeta.js';
 import { activeOrgId, requireAdmin } from '../middleware/auth.js';
 import { appPool, sources } from '../services/sources.js';
 
@@ -273,17 +276,58 @@ sourcesRouter.get('/sources', async (req, res, next) => {
   }
 });
 
-/** POST /api/sources/:id/reindex — re-introspect + re-embed a source's schema. */
-sourcesRouter.post('/sources/:id/reindex', async (req, res, next) => {
+/** POST /api/sources/:id/reindex — re-introspect + re-embed a source's schema
+ *  (incremental: only changed/new tables are re-embedded). ?force=1 re-embeds all. */
+sourcesRouter.post('/sources/:id/reindex', requireAdmin, async (req, res, next) => {
   try {
     const { id } = ReindexParamsSchema.parse(req.params);
+    const force = req.query.force === '1' || req.query.force === 'true';
     const source = await sources.requireSource(id, await activeOrgId(req));
-    const result = await indexSource(source);
+    const result = await indexSource(source, { force });
     res.json(
       ReindexResponseSchema.parse({
         sourceId: result.sourceId,
         indexedChunks: result.indexedChunks,
+        added: result.added,
+        updated: result.updated,
+        unchanged: result.unchanged,
+        removed: result.removed,
         tookMs: result.tookMs,
+      }),
+    );
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** GET /api/sources/:id/schema — what the assistant has indexed for this source:
+ *  the tables/collections, their columns, and the AI-generated descriptions. */
+sourcesRouter.get('/sources/:id/schema', async (req, res, next) => {
+  try {
+    const id = req.params.id ?? '';
+    const orgId = await activeOrgId(req);
+    const source = await getDataSource(appPool, id, orgId);
+    if (!source) {
+      res.status(404).json({ error: 'Data source not found' });
+      return;
+    }
+    const chunks = await getSchemaChunksDetail(appPool, id);
+    const tables = chunks.map((c) => {
+      const norm = normalizeSchemaMetadata(c.metadata);
+      return {
+        name: c.tableName,
+        description: c.content,
+        approxRowCount: norm.approxRowCount,
+        columns: norm.columns,
+      };
+    });
+    res.json(
+      SchemaDetailResponseSchema.parse({
+        sourceId: id,
+        engine: source.engine,
+        sourceDescription: source.description,
+        lastIndexedAt: source.lastIndexedAt ? source.lastIndexedAt.toISOString() : null,
+        tables,
       }),
     );
   } catch (err) {

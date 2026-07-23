@@ -133,9 +133,47 @@ export type ListSourcesResponse = z.infer<typeof ListSourcesResponseSchema>;
 export const ReindexResponseSchema = z.object({
   sourceId: z.string(),
   indexedChunks: z.number(),
+  /** Incremental breakdown — how many tables were (re)embedded vs skipped. */
+  added: z.number(),
+  updated: z.number(),
+  unchanged: z.number(),
+  removed: z.number(),
   tookMs: z.number(),
 });
 export type ReindexResponse = z.infer<typeof ReindexResponseSchema>;
+
+// ---------------------------------------------------------------------------
+//  Indexed-schema detail (GET /api/sources/:id/schema) — the admin trust view
+// ---------------------------------------------------------------------------
+
+export const IndexedColumnSchema = z.object({
+  name: z.string(),
+  dataType: z.string(),
+  nullable: z.boolean(),
+  isPrimaryKey: z.boolean(),
+  /** "table.column" if this column is a foreign key, else null. */
+  references: z.string().nullable(),
+});
+export type IndexedColumn = z.infer<typeof IndexedColumnSchema>;
+
+export const IndexedTableSchema = z.object({
+  name: z.string(),
+  /** The AI-generated description that was embedded for retrieval. */
+  description: z.string(),
+  approxRowCount: z.number().nullable(),
+  columns: z.array(IndexedColumnSchema),
+});
+export type IndexedTable = z.infer<typeof IndexedTableSchema>;
+
+export const SchemaDetailResponseSchema = z.object({
+  sourceId: z.string(),
+  engine: EngineSchema,
+  /** The AI-generated one-line summary used for routing. */
+  sourceDescription: z.string().nullable(),
+  lastIndexedAt: z.string().nullable(),
+  tables: z.array(IndexedTableSchema),
+});
+export type SchemaDetailResponse = z.infer<typeof SchemaDetailResponseSchema>;
 
 /** A connector type in the catalog (GET /api/connectors). */
 export const ConnectorFieldSchema = z.object({

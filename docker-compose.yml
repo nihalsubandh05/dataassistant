@@ -73,6 +73,11 @@ services:
     volumes:
       # Persist uploaded files (converted to SQLite) across restarts.
       - uploads_data:/app/data/uploads
+    # Let the container reach databases running on the host (e.g. a local
+    # Postgres/Mongo) via host.docker.internal — automatic on Docker Desktop,
+    # explicit here so it also works on Linux.
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
     depends_on:
       appdb: { condition: service_healthy }
       cache: { condition: service_healthy }
