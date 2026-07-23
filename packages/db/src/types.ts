@@ -1,11 +1,12 @@
 /** Row types for the app database and the introspected target schema. */
 
-export type Engine = 'postgres' | 'mongodb';
+/** Connector id backing a source (e.g. "postgres", "mongodb", "sqlite", …). Open-ended. */
+export type Engine = string;
 
 export interface DataSourceRow {
   id: string;
   name: string;
-  /** Query engine backing this source. */
+  /** Connector id backing this source. */
   engine: Engine;
   /** Currency symbol for money values in this source (e.g. "₹" or "$"). */
   currency: string;

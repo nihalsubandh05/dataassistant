@@ -59,8 +59,8 @@ export type ReindexParams = z.infer<typeof ReindexParamsSchema>;
 //  Data-source registry (GET /api/sources)
 // ---------------------------------------------------------------------------
 
-/** Query engine backing a data source. */
-export const EngineSchema = z.enum(['postgres', 'mongodb']);
+/** Connector id backing a data source (e.g. "postgres", "mongodb", "sqlite", …). */
+export const EngineSchema = z.string();
 export type Engine = z.infer<typeof EngineSchema>;
 
 export const DataSourceSchema = z.object({

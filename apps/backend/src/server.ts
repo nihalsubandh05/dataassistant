@@ -11,6 +11,7 @@ import { requireAuth } from './middleware/auth.js';
 import { observability } from './observability/langfuse.js';
 import { askRouter } from './routes/ask.js';
 import { authRouter } from './routes/auth.js';
+import { connectorsRouter } from './routes/connectors.js';
 import { healthRouter } from './routes/health.js';
 import { sourcesRouter } from './routes/sources.js';
 import { redis, redisShutdown } from './services/redis.js';
@@ -57,7 +58,9 @@ app.use('/api', healthRouter);
 app.use('/api', authRouter);
 app.use('/api/ask', requireAuth);
 app.use('/api/sources', requireAuth);
+app.use('/api/connectors', requireAuth);
 app.use('/api', sourcesRouter);
+app.use('/api', connectorsRouter);
 app.use('/api', askRouter);
 
 // Centralised error handler (four args => Express treats it as error middleware).

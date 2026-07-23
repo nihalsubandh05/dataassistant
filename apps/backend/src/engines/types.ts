@@ -40,6 +40,8 @@ export interface Engine {
   readonly kind: EngineKind;
   /** Label for the query language, e.g. "SQL" or "MongoDB aggregation". */
   readonly queryLabel: string;
+  /** What one schema unit is called for this source, e.g. "table" or "collection". */
+  readonly entityNoun: string;
 
   /** Introspect the target into entities to describe + embed (indexing). */
   introspect(): Promise<EngineEntity[]>;
