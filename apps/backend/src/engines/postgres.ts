@@ -44,6 +44,7 @@ function structuredTable(table: TableSchema): string {
 export class PostgresEngine implements Engine {
   readonly kind = 'postgres' as const;
   readonly queryLabel = 'SQL';
+  readonly entityNoun = 'table';
   private readonly pool: Pool;
   private allowlist: Set<string> | null = null;
 

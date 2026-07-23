@@ -20,7 +20,7 @@ function mapDataSource(r: DataSourceDbRow): DataSourceRow {
   return {
     id: r.id,
     name: r.name,
-    engine: r.engine === 'mongodb' ? 'mongodb' : 'postgres',
+    engine: r.engine,
     currency: r.currency,
     description: r.description ?? null,
     connectionUrl: r.connection_url,
@@ -43,7 +43,7 @@ export async function upsertDataSource(
   input: {
     id: string;
     name: string;
-    engine: 'postgres' | 'mongodb';
+    engine: string;
     currency: string;
     connectionUrl: string;
   },

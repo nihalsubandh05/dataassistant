@@ -141,7 +141,7 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
           });
         }
       }
-      const word = source.engine === 'mongodb' ? 'collection' : 'table';
+      const word = engine.entityNoun;
       const detail = reranked
         ? `${source.name}: reranked ${candidates.length}→${finalChunks.length} ${word}s`
         : `${source.name}: ${finalChunks.length} ${word}${finalChunks.length === 1 ? '' : 's'}`;

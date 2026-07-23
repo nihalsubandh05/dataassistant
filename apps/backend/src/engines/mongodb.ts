@@ -75,6 +75,7 @@ function flattenValue(value: unknown): unknown {
 export class MongoEngine implements Engine {
   readonly kind = 'mongodb' as const;
   readonly queryLabel = 'MongoDB aggregation';
+  readonly entityNoun = 'collection';
   private readonly client: MongoClient;
   private readonly dbName: string;
   private connected = false;
