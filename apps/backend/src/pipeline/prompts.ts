@@ -48,7 +48,8 @@ const sqlRules = (maxRowLimit: number) => `Rules you MUST follow:
 - Always include a LIMIT clause with a value <= ${maxRowLimit}. If the user asks for "all" rows, still cap at ${maxRowLimit}.
 - Use CURRENT_DATE / now() for relative dates ("last quarter", "this year"); do not hard-code today's date.
 - Prefer explicit JOINs using the foreign keys shown. Qualify columns when ambiguous.
-- When filtering by a name/title/label the user typed, match case-insensitively and allow partial matches (e.g. WHERE name ILIKE '%value%'), unless an exact match is clearly intended — this keeps lookups robust to spacing and capitalization.
+- Write EFFICIENT queries. The schema shows each table's approximate row count and marks primary keys [PK] and foreign keys [FK]. Filter and JOIN on keys and other selective columns; for large tables, avoid full-table scans and never scan a big table to find a few rows if a key/indexed predicate is available.
+- When matching a name/title the user typed, prefer an exact or prefix match (e.g. WHERE name ILIKE 'value%') which can use an index. Use a contains match (ILIKE '%value%') only for small tables or when a prefix won't do — it forces a full scan.
 - For a question about ONE specific item ("details about X"), select the relevant descriptive columns for the matching row(s), not just an id.
 - Return ONLY the SQL. No prose, no markdown fences, no comments.`;
 

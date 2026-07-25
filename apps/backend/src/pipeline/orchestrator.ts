@@ -211,6 +211,24 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
         throw new PipelineError(validation.reason, 'validation');
       }
 
+      // Pre-execution cost gate: ask the planner what this query would cost
+      // (EXPLAIN, no execution) and refuse pathological plans before they touch
+      // the target DB — steering self-correction toward a cheaper query.
+      if (config.pipeline.maxQueryCost > 0 && engine.estimateCost) {
+        const est = await engine.estimateCost(validation.query);
+        if (est && est.totalCost > config.pipeline.maxQueryCost) {
+          lastError =
+            `This query is estimated to be too expensive (planner cost ${Math.round(est.totalCost).toLocaleString()} exceeds the budget of ${config.pipeline.maxQueryCost.toLocaleString()}). ` +
+            'Rewrite it to be cheaper: filter on a primary/foreign key or indexed column, avoid scanning large tables, avoid leading-wildcard LIKE, and aggregate instead of returning many rows.';
+          logger.warn({ sourceId: source.id, totalCost: est.totalCost, planRows: est.planRows }, 'query rejected: too expensive');
+          if (attempt <= maxRetries) continue;
+          throw new PipelineError(
+            'The query needed to answer this would be too expensive to run on this data source. Try asking something more specific.',
+            'validation',
+          );
+        }
+      }
+
       try {
         const result = await stage('execution', async () => {
           const r = await engine.execute(validation.query);
