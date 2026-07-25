@@ -220,6 +220,14 @@ export type UpdateSourceRequest = z.infer<typeof UpdateSourceRequestSchema>;
 //  Discriminated union on `type`; the client switches on it.
 // ---------------------------------------------------------------------------
 
+/** Emitted once, early: how this message is being answered. Lets the UI adapt
+ *  before any rows arrive (chat answer vs data table vs prose explanation). */
+export const ModeEventSchema = z.object({
+  type: z.literal('mode'),
+  kind: z.enum(['data', 'chat']),
+  presentation: z.enum(['table', 'text']),
+});
+
 /** A pipeline stage started or finished (drives the progress UI). */
 export const StageEventSchema = z.object({
   type: z.literal('stage'),
@@ -275,6 +283,7 @@ export const ErrorEventSchema = z.object({
 });
 
 export const StreamEventSchema = z.discriminatedUnion('type', [
+  ModeEventSchema,
   StageEventSchema,
   SqlEventSchema,
   RouteEventSchema,

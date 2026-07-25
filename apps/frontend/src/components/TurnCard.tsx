@@ -49,9 +49,13 @@ function MetaFooter({ turn, isDev }: { turn: Turn; isDev: boolean }) {
 
 export function TurnCard({ turn, isDev }: { turn: Turn; isDev: boolean }) {
   const [userWantsChart, setUserWantsChart] = useState(false);
+  const [showData, setShowData] = useState(false);
 
-  const hasData = turn.rows && turn.columns && turn.rows.length > 0;
-  const chartable = turn.chart && turn.chart.type !== 'none' && hasData;
+  const isChat = turn.kind === 'chat';
+  // Prose answers (details about one thing) lead with text and tuck the table away.
+  const isText = turn.presentation === 'text';
+  const hasData = Boolean(turn.rows && turn.columns && turn.rows.length > 0);
+  const chartable = Boolean(turn.chart && turn.chart.type !== 'none' && hasData);
   // Charts appear by default only when the question asked; otherwise opt-in.
   const showChart = chartable && (turn.chartRequested || userWantsChart);
 
@@ -61,8 +65,8 @@ export function TurnCard({ turn, isDev }: { turn: Turn; isDev: boolean }) {
         <p>{turn.question}</p>
       </div>
 
-      <div className="turn__answer">
-        {turn.status === 'streaming' && <PipelineStatus turn={turn} />}
+      <div className={`turn__answer${isChat ? ' turn__answer--chat' : ''}`}>
+        {turn.status === 'streaming' && !isChat && <PipelineStatus turn={turn} />}
 
         {turn.error && (
           <div className="error-box" role="alert">
@@ -73,25 +77,34 @@ export function TurnCard({ turn, isDev }: { turn: Turn; isDev: boolean }) {
 
         {turn.summary && <p className="summary">{turn.summary}</p>}
 
-        {showChart && turn.chart && (
-          <ResultChart chart={turn.chart} columns={turn.columns!} rows={turn.rows!} />
+        {/* Conversational replies stop here — no table, chart, or source meta. */}
+        {!isChat && isText && hasData && (
+          <div className="data-disclosure">
+            <button type="button" className="viz-button" onClick={() => setShowData((v) => !v)}>
+              {showData ? '▾ Hide data' : `▸ Show data (${turn.rowCount} row${turn.rowCount === 1 ? '' : 's'})`}
+            </button>
+            {showData && <ResultTable columns={turn.columns!} rows={turn.rows!} />}
+          </div>
         )}
 
-        {hasData && <ResultTable columns={turn.columns!} rows={turn.rows!} />}
-
-        {/* Opt-in visualization for non-chart questions. */}
-        {chartable && !showChart && (
-          <button type="button" className="viz-button" onClick={() => setUserWantsChart(true)}>
-            📊 Visualize this
-          </button>
+        {!isChat && !isText && (
+          <>
+            {showChart && turn.chart && (
+              <ResultChart chart={turn.chart} columns={turn.columns!} rows={turn.rows!} />
+            )}
+            {hasData && <ResultTable columns={turn.columns!} rows={turn.rows!} />}
+            {chartable && !showChart && (
+              <button type="button" className="viz-button" onClick={() => setUserWantsChart(true)}>
+                📊 Visualize this
+              </button>
+            )}
+          </>
         )}
-
-        {hasData && turn.rowCount === 0 && <p className="empty">No matching data found.</p>}
 
         {/* The generated query is hidden from end users; developers can reveal it. */}
-        {isDev && turn.sql && <SqlDisclosure sql={turn.sql} />}
+        {!isChat && isDev && turn.sql && <SqlDisclosure sql={turn.sql} />}
 
-        {(turn.result || turn.sourceName) && turn.status !== 'error' && (
+        {!isChat && (turn.result || turn.sourceName) && turn.status !== 'error' && (
           <MetaFooter turn={turn} isDev={isDev} />
         )}
       </div>

@@ -20,6 +20,8 @@ function newTurn(question: string): Turn {
 /** Fold a single stream event into a turn (immutably). */
 function applyEvent(turn: Turn, event: StreamEvent): Turn {
   switch (event.type) {
+    case 'mode':
+      return { ...turn, kind: event.kind, presentation: event.presentation };
     case 'stage': {
       const state = event.status === 'start' ? 'active' : event.detail === 'error' ? 'error' : 'done';
       return {
@@ -48,6 +50,8 @@ function applyEvent(turn: Turn, event: StreamEvent): Turn {
         ...turn,
         status: 'done',
         result: event.result,
+        kind: event.result.kind,
+        presentation: event.result.presentation,
         cached: event.result.cached,
         sourceName: event.result.sourceName,
         engine: event.result.engine,

@@ -26,6 +26,10 @@ export const STAGE_LABELS: Record<PipelineStage, string> = {
 export interface Turn {
   id: string;
   question: string;
+  /** How this message is answered: 'chat' (conversational) or 'data' (queried). */
+  kind?: 'data' | 'chat';
+  /** How the answer is shown: 'table' of rows or 'text' explanation. */
+  presentation?: 'table' | 'text';
   sourceName?: string;
   engine?: string;
   currency?: string;
