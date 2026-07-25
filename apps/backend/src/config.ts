@@ -59,6 +59,14 @@ const EnvSchema = z.object({
   PORT: intWithDefault(4000),
   MAX_ROW_LIMIT: intWithDefault(1000),
   STATEMENT_TIMEOUT_MS: intWithDefault(8000),
+  // Reject queries whose planner-estimated cost exceeds this before executing
+  // them against the target DB (protects it from pathological scans). Postgres
+  // cost units; 0 disables the gate (statement_timeout still applies).
+  MAX_QUERY_COST: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined ? 1_000_000 : Number.parseInt(v, 10)))
+    .pipe(z.number().int().min(0)),
   SELF_CORRECT_MAX_RETRIES: z
     .string()
     .optional()
@@ -141,6 +149,7 @@ function loadConfig() {
     pipeline: {
       maxRowLimit: env.MAX_ROW_LIMIT,
       statementTimeoutMs: env.STATEMENT_TIMEOUT_MS,
+      maxQueryCost: env.MAX_QUERY_COST,
       selfCorrectMaxRetries: env.SELF_CORRECT_MAX_RETRIES,
       retrievalTopK: env.RETRIEVAL_TOP_K,
       retrievalCandidates: env.RETRIEVAL_CANDIDATES,

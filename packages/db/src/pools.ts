@@ -24,7 +24,10 @@ export function createAppPool(connectionString: string): pg.Pool {
 export interface TargetPoolOptions {
   /** Postgres statement_timeout applied to every query (ms). */
   statementTimeoutMs: number;
+  /** Max concurrent connections to the target (caps load from many queries). */
   max?: number;
+  /** Fail a query fast if no connection is free within this window (ms). */
+  connectionTimeoutMs?: number;
 }
 
 /**
@@ -39,7 +42,10 @@ export function createTargetPool(
 ): pg.Pool {
   return new Pool({
     connectionString,
+    // Cap concurrent load on the target: at most `max` queries run at once;
+    // further ones queue and fail fast if none frees up in time.
     max: opts.max ?? 5,
+    connectionTimeoutMillis: opts.connectionTimeoutMs ?? 10_000,
     application_name: 'ttsr-target-ro',
     statement_timeout: opts.statementTimeoutMs,
     options: '-c default_transaction_read_only=on',

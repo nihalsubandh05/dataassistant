@@ -18,7 +18,7 @@ import {
   formatSchemaContext,
 } from '../pipeline/prompts.js';
 import { validateSql } from '../pipeline/validate.js';
-import type { Engine, EngineEntity, EngineExecResult, EngineValidation } from './types.js';
+import type { CostEstimate, Engine, EngineEntity, EngineExecResult, EngineValidation } from './types.js';
 
 /** Render a table's structure into text the describer LLM can summarise. */
 function structuredTable(table: TableSchema): string {
@@ -104,6 +104,25 @@ export class PostgresEngine implements Engine {
       referenced: v.referencedTables,
       cappedApplied: v.cappedApplied,
     };
+  }
+
+  async estimateCost(query: string): Promise<CostEstimate | null> {
+    try {
+      // EXPLAIN (no ANALYZE) asks the planner for an estimate without running
+      // the query — cheap, and safe under the read-only role + statement_timeout.
+      const r = await this.pool.query(`EXPLAIN (FORMAT JSON) ${query}`);
+      const plan = (r.rows[0] as { 'QUERY PLAN'?: Array<{ Plan?: Record<string, unknown> }> })?.[
+        'QUERY PLAN'
+      ]?.[0]?.Plan;
+      if (!plan) return null;
+      const totalCost = Number(plan['Total Cost'] ?? 0);
+      const planRows = Number(plan['Plan Rows'] ?? 0);
+      if (!Number.isFinite(totalCost)) return null;
+      return { totalCost, planRows };
+    } catch {
+      // If EXPLAIN itself fails, don't block execution — other gates still apply.
+      return null;
+    }
   }
 
   async execute(query: string): Promise<EngineExecResult> {
