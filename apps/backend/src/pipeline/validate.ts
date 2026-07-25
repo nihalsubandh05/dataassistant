@@ -161,15 +161,37 @@ function walk(node: unknown, acc: WalkResult): void {
   for (const value of Object.values(obj)) walk(value, acc);
 }
 
-/** Read the top-level LIMIT literal, if any (handles SELECT and WITH...SELECT). */
-function topLevelLimit(stmt: Statement): number | null {
+/** The top-level SELECT node (handles both `SELECT …` and `WITH … SELECT …`). */
+function topLevelSelect(stmt: Statement): Record<string, unknown> | null {
   const select =
     stmt.type === 'select' ? stmt : stmt.type === 'with' ? (stmt.in as unknown) : null;
-  if (!select || typeof select !== 'object') return null;
-  const limit = (select as Record<string, unknown>).limit as Record<string, unknown> | undefined;
+  return select && typeof select === 'object' ? (select as Record<string, unknown>) : null;
+}
+
+/** Read the top-level LIMIT literal, if any (handles SELECT and WITH...SELECT). */
+function topLevelLimit(stmt: Statement): number | null {
+  const select = topLevelSelect(stmt);
+  if (!select) return null;
+  const limit = select.limit as Record<string, unknown> | undefined;
   const inner = limit?.limit as Record<string, unknown> | undefined;
   if (inner && inner.type === 'integer' && typeof inner.value === 'number') return inner.value;
   return null;
+}
+
+/**
+ * Does the RETURNED projection use a star (`SELECT *` or `SELECT t.*`)? We only
+ * inspect the top-level output columns — `count(*)` (a star inside a function
+ * call) and stars deep inside subqueries are fine; what we forbid is returning
+ * whole rows, which is unbounded in width and can leak columns.
+ */
+function projectsStar(stmt: Statement): boolean {
+  const select = topLevelSelect(stmt);
+  const columns = select?.columns;
+  if (!Array.isArray(columns)) return false;
+  return columns.some((col) => {
+    const expr = (col as Record<string, unknown>)?.expr as Record<string, unknown> | undefined;
+    return expr?.type === 'ref' && expr?.name === '*';
+  });
 }
 
 export function validateSql(
@@ -209,6 +231,16 @@ export function validateSql(
   const badFn = acc.functions.find((f) => FORBIDDEN_FUNCTIONS.has(f));
   if (badFn) {
     return { ok: false, reason: `Query uses a forbidden function: ${badFn}().` };
+  }
+
+  // Disallow `SELECT *` — the query must list the specific columns it needs, so
+  // results are bounded in width and never return columns the answer didn't ask
+  // for. (count(*) and other aggregates are unaffected.)
+  if (projectsStar(stmt)) {
+    return {
+      ok: false,
+      reason: 'SELECT * is not allowed — list the specific columns needed instead of returning whole rows.',
+    };
   }
 
   // Allowlist check: every real table reference must be a known table.

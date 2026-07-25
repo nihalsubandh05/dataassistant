@@ -163,7 +163,8 @@ export class MongoEngine implements Engine {
 - For relative dates use aggregation date math against "$$NOW", e.g. { "$match": { "created_at": { "$gte": { "$dateSubtract": { "startDate": "$$NOW", "unit": "day", "amount": 90 } } } } }.
 - Prefer $group for aggregations and $sort + $limit for "top N" questions. Rename computed fields with clear names via $project.
 - When filtering by a name/title/label the user typed, match case-insensitively and allow partial matches using a regex, e.g. { "$match": { "title": { "$regex": "value", "$options": "i" } } }, unless an exact match is clearly intended — this keeps lookups robust to spacing and capitalization.
-- For a question about ONE specific item ("details about X"), $match it and $project its descriptive fields so the answer has real detail.`;
+- For a question about ONE specific item ("details about X"), $match it and $project its descriptive fields so the answer has real detail.
+- Always $project only the fields needed to answer — do not return whole documents, especially for large collections. Exclude _id unless it's meaningful.`;
   }
 
   buildGenerationMessages(question: string, schemaContext: string, maxRows: number): ChatMessage[] {
