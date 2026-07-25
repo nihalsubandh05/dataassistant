@@ -23,6 +23,7 @@ import { suggestChart, wantsChart } from './chart.js';
 import { condenseQuestion } from './condense.js';
 import { combineFederated, type StepResult } from './federate.js';
 import { generateQuery } from './generate.js';
+import { governor, GovernorError } from './governor.js';
 import { narrate } from './narrate.js';
 import { runPlanner, type Plan } from './plan.js';
 import { buildNarrationMessages } from './prompts.js';
@@ -231,11 +232,17 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
 
       try {
         const result = await stage('execution', async () => {
-          const r = await engine.execute(validation.query);
+          // Every connector's execution goes through the governor: per-source
+          // concurrency + rate caps, a deadline, and a result-size backstop.
+          const r = await governor.run(source.id, () => engine.execute(validation.query));
           return { value: r, detail: `${source.name}: ${r.rowCount} rows`, output: { rowCount: r.rowCount } };
         });
         return { rows: result.rows, columns: result.columns, display: validation.display, attempts: attempt };
       } catch (err) {
+        // Overload/deadline is a load issue, not a bad query — don't self-correct.
+        if (err instanceof GovernorError) {
+          throw new PipelineError(err.message, 'execution');
+        }
         lastError = (err as Error).message;
         if (attempt <= maxRetries) continue;
         throw new PipelineError(`Query failed after ${attempt} attempts: ${lastError}`, 'execution');

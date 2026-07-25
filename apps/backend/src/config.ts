@@ -67,6 +67,9 @@ const EnvSchema = z.object({
     .optional()
     .transform((v) => (v === undefined ? 1_000_000 : Number.parseInt(v, 10)))
     .pipe(z.number().int().min(0)),
+  // Cross-connector governor: caps load on ANY connected data source.
+  MAX_CONCURRENT_QUERIES_PER_SOURCE: intWithDefault(4),
+  MAX_QUERIES_PER_MINUTE_PER_SOURCE: intWithDefault(120),
   SELF_CORRECT_MAX_RETRIES: z
     .string()
     .optional()
@@ -150,6 +153,8 @@ function loadConfig() {
       maxRowLimit: env.MAX_ROW_LIMIT,
       statementTimeoutMs: env.STATEMENT_TIMEOUT_MS,
       maxQueryCost: env.MAX_QUERY_COST,
+      maxConcurrentPerSource: env.MAX_CONCURRENT_QUERIES_PER_SOURCE,
+      maxPerMinutePerSource: env.MAX_QUERIES_PER_MINUTE_PER_SOURCE,
       selfCorrectMaxRetries: env.SELF_CORRECT_MAX_RETRIES,
       retrievalTopK: env.RETRIEVAL_TOP_K,
       retrievalCandidates: env.RETRIEVAL_CANDIDATES,
