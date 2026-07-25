@@ -21,6 +21,20 @@ import { sourcesRouter } from "./routes/sources.js";
 import { redis, redisShutdown } from "./services/redis.js";
 import { sources } from "./services/sources.js";
 
+// Last-resort safety net: a stray async error (a Redis reconnect rejection, a
+// background task, etc.) must never take the whole server down. Log loudly and
+// keep serving — the alternative is one dependency blip killing every in-flight
+// request. (Genuine bugs still surface in the logs.)
+process.on("unhandledRejection", (reason) => {
+  logger.error(
+    { err: reason instanceof Error ? reason.stack ?? reason.message : reason },
+    "unhandled promise rejection — process kept alive",
+  );
+});
+process.on("uncaughtException", (err) => {
+  logger.error({ err: err.stack ?? err.message }, "uncaught exception — process kept alive");
+});
+
 const app = express();
 
 app.use(cors({ origin: true, credentials: true }));
@@ -46,17 +60,27 @@ const rateLimitStore: Store | undefined = redisClient
     })
   : undefined;
 
-app.use(
-  "/api/ask",
-  rateLimit({
-    windowMs: config.server.rateLimitWindowMs,
-    limit: config.server.rateLimitMax,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { error: "Too many requests, please slow down." },
-    ...(rateLimitStore ? { store: rateLimitStore } : {}),
-  }),
-);
+const askRateLimiter = rateLimit({
+  windowMs: config.server.rateLimitWindowMs,
+  limit: config.server.rateLimitMax,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many requests, please slow down." },
+  ...(rateLimitStore ? { store: rateLimitStore } : {}),
+});
+
+// Fail-open: if the Redis-backed store errors (e.g. Redis is down), allow the
+// request through rather than 500-ing it. Per-source load is still protected by
+// the QueryGovernor, so this only relaxes the coarse HTTP rate limit.
+app.use("/api/ask", (req: Request, res: Response, next: NextFunction) => {
+  askRateLimiter(req, res, (err?: unknown) => {
+    if (err) {
+      logger.warn({ err }, "rate limiter store error — allowing request");
+      return next();
+    }
+    next();
+  });
+});
 
 // Public: health + auth (login/logout). Protected: sources + ask.
 app.use("/api", healthRouter);
