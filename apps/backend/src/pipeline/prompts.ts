@@ -44,6 +44,7 @@ const sqlRules = (maxRowLimit: number) => `Rules you MUST follow:
 - Dialect is PostgreSQL.
 - Generate exactly ONE statement, and it MUST be a read-only SELECT (optionally with CTEs). Never write INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE, CREATE, GRANT, COPY, or any data-modifying or DDL statement.
 - Only reference the tables and columns provided in the schema context. Do not invent tables/columns.
+- Never use SELECT * — always list the specific columns needed to answer the question (this keeps results bounded and relevant). Aggregates like count(*) are fine.
 - Always include a LIMIT clause with a value <= ${maxRowLimit}. If the user asks for "all" rows, still cap at ${maxRowLimit}.
 - Use CURRENT_DATE / now() for relative dates ("last quarter", "this year"); do not hard-code today's date.
 - Prefer explicit JOINs using the foreign keys shown. Qualify columns when ambiguous.
