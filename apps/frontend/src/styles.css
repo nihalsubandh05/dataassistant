@@ -272,9 +272,21 @@ body {
   margin: 0 0 16px;
   font-size: 15px;
   line-height: 1.55;
+  white-space: pre-wrap;
+}
+/* Conversational replies read like a message, not a report. */
+.turn__answer--chat .summary {
+  margin: 0;
 }
 .empty {
   color: var(--text-2);
+}
+/* Collapsible data table for prose answers. */
+.data-disclosure {
+  margin-top: 4px;
+}
+.data-disclosure .viz-button {
+  margin-bottom: 10px;
 }
 
 /* ----------------------------------------------------------------- stepper */

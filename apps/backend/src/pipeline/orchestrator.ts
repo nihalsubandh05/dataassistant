@@ -17,6 +17,8 @@ import { llm } from '../services/llm.js';
 import { appendTurn, getHistory } from '../services/memory.js';
 import { appPool } from '../services/sources.js';
 import { questionHash } from '../util/hash.js';
+import { answerChat } from './chat.js';
+import { classifyMessage } from './classify.js';
 import { suggestChart, wantsChart } from './chart.js';
 import { condenseQuestion } from './condense.js';
 import { combineFederated, type StepResult } from './federate.js';
@@ -225,10 +227,73 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
   }
 
   try {
+    // ---- CLASSIFY: is this a data question, and how should we answer it? ----
+    const history = await getHistory(opts.sessionId);
+    const orgSources = await listDataSources(appPool, opts.orgId);
+    const cls = await classifyMessage(question, history, orgSources);
+    if (cls.usage) {
+      usageParts.push(cls.usage);
+      trace.recordGeneration({
+        name: 'classify',
+        model: llm.chatModel,
+        input: question,
+        output: cls.classification,
+        usage: cls.usage,
+        startTime: cls.startTime,
+        endTime: cls.endTime,
+      });
+    }
+    const isChat = cls.classification.intent === 'chat';
+    const presentation = isChat ? 'text' : cls.classification.presentation;
+    emit({ type: 'mode', kind: isChat ? 'chat' : 'data', presentation });
+
+    // ---- CHAT: answer conversationally, no SQL ----------------------------
+    if (isChat) {
+      const chatOut = await answerChat(question, history, orgSources, (delta) =>
+        emit({ type: 'narration', delta }),
+      );
+      usageParts.push(chatOut.usage);
+      trace.recordGeneration({
+        name: 'chat-reply',
+        model: chatOut.model,
+        input: question,
+        output: chatOut.text,
+        usage: chatOut.usage,
+        startTime: chatOut.startTime,
+        endTime: chatOut.endTime,
+      });
+      const usage = sumUsage(usageParts);
+      const result: QueryResult = {
+        question,
+        kind: 'chat',
+        presentation: 'text',
+        sourceId: '',
+        sourceName: '',
+        engine: '',
+        currency: '',
+        sql: '',
+        columns: [],
+        rows: [],
+        rowCount: 0,
+        summary: chatOut.text,
+        chart: null,
+        chartRequested: false,
+        cached: false,
+        attempts: 1,
+        timings,
+        usage,
+        traceId: trace.id,
+        traceUrl: trace.url,
+      };
+      emit({ type: 'result', result });
+      await appendTurn(opts.sessionId, { question, summary: chatOut.text, sourceId: '' });
+      trace.end({ kind: 'chat', costUsd: usage.estimatedCostUsd });
+      logger.info({ kind: 'chat' }, 'answered conversationally');
+      return result;
+    }
+
     // ---- PLAN (condense follow-ups → embed → decide single vs federated) ---
     const planning = await stage('routing', async () => {
-      // Conversational memory: rewrite a follow-up into a standalone question.
-      const history = await getHistory(opts.sessionId);
       const condensed = await condenseQuestion(history, question);
       const standalone = condensed.standalone;
       if (condensed.usage) {
@@ -260,7 +325,7 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       const embedding = embed.vectors[0];
       if (!embedding) throw new PipelineError('Failed to embed the question.', 'routing');
 
-      const allSources = await listDataSources(appPool, opts.orgId);
+      const allSources = orgSources;
       const plan = await decidePlan(standalone, allSources, forcedSourceId, embedding);
 
       const stepSources = plan.steps.map((s) => allSources.find((a) => a.id === s.sourceId)!);
@@ -296,7 +361,7 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       if (cached) {
         const parsed = QueryResultSchema.safeParse(cached);
         if (parsed.success) {
-          const result: QueryResult = { ...parsed.data, cached: true, traceId: trace.id, traceUrl: trace.url };
+          const result: QueryResult = { ...parsed.data, kind: 'data', presentation, cached: true, traceId: trace.id, traceUrl: trace.url };
           emit({ type: 'rows', columns: result.columns, rows: result.rows, rowCount: result.rowCount, chart: result.chart, chartRequested: result.chartRequested });
           emit({ type: 'narration', delta: result.summary });
           emit({ type: 'result', result });
@@ -348,7 +413,7 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
     // ---- NARRATE ---------------------------------------------------------
     const summary = await stage('narration', async () => {
       const { rows: sanitized, truncated } = sanitizeRowsForNarration(rows);
-      const messages = buildNarrationMessages(standalone, displayQuery, sanitized, rowCount, truncated, primary.instructions);
+      const messages = buildNarrationMessages(standalone, displayQuery, sanitized, rowCount, truncated, primary.instructions, presentation);
       const out = await narrate(messages, (delta) => emit({ type: 'narration', delta }));
       usageParts.push(out.usage);
       trace.recordGeneration({
@@ -366,6 +431,8 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
     const usage = sumUsage(usageParts);
     const result: QueryResult = {
       question,
+      kind: 'data',
+      presentation,
       sourceId: federated ? stepSources.map((s) => s.id).join('+') : primary.id,
       sourceName: federated ? stepSources.map((s) => s.name).join(' + ') : primary.name,
       engine: federated ? 'federated' : primary.engine,

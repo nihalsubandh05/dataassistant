@@ -70,6 +70,10 @@ export type Usage = z.infer<typeof UsageSchema>;
  */
 export const QueryResultSchema = z.object({
   question: z.string(),
+  /** 'data' answered by querying a source; 'chat' answered conversationally. */
+  kind: z.enum(['data', 'chat']).default('data'),
+  /** How the answer should be shown: a 'table' of rows or a 'text' explanation. */
+  presentation: z.enum(['table', 'text']).default('table'),
   sourceId: z.string(),
   sourceName: z.string(),
   /** Query engine that answered ('postgres' | 'mongodb'). */
