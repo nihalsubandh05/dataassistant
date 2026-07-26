@@ -97,7 +97,12 @@ export async function indexSource(
             startTime: start,
             endTime: new Date(),
           });
-          return { entity, content: description.content };
+          // Append example values to the embedded content so retrieval/routing
+          // can match a question's entity to the source that contains it.
+          const content = entity.valueHints
+            ? `${description.content}\n\n${entity.valueHints}`
+            : description.content;
+          return { entity, content };
         }),
       );
       describeSpan.end({ output: { described: described.length } });

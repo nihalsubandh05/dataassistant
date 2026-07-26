@@ -79,6 +79,9 @@ const EnvSchema = z.object({
   // Retrieve this many candidate chunks by vector, then rerank down to TOP_K.
   RETRIEVAL_CANDIDATES: intWithDefault(12),
   RERANK_ENABLED: boolish(true),
+  // Sample a few example values per source at index time to improve routing
+  // (which source contains an entity). Set false for stricter data minimization.
+  ROUTING_VALUE_SAMPLING: boolish(true),
   CACHE_ENABLED: boolish(true),
   CACHE_TTL_SECONDS: intWithDefault(3600),
   // Redis backs the query cache, rate limiter, and LLM response cache.
@@ -159,6 +162,7 @@ function loadConfig() {
       retrievalTopK: env.RETRIEVAL_TOP_K,
       retrievalCandidates: env.RETRIEVAL_CANDIDATES,
       rerankEnabled: env.RERANK_ENABLED,
+      valueSampling: env.ROUTING_VALUE_SAMPLING,
       cacheEnabled: env.CACHE_ENABLED,
       cacheTtlSeconds: env.CACHE_TTL_SECONDS,
     },
