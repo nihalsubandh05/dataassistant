@@ -2,6 +2,7 @@ import type {
   AuditEntry,
   Connector,
   DataSource,
+  EvalCase,
   Member,
   SchemaDetailResponse,
   User,
@@ -11,15 +12,18 @@ import { useEffect, useMemo, useState } from 'react';
 import type { UploadPreview } from '../api.js';
 import {
   createSource,
+  deleteEval,
   deleteSource,
   fetchSources,
   getSourceSchema,
   inviteMember,
   listAudit,
   listConnectors,
+  listEvals,
   listMembers,
   previewUpload,
   reindexSource,
+  runEvals,
   testSource,
   updateSource,
   uploadSource,
@@ -32,13 +36,14 @@ interface Props {
   onSourcesChanged: () => void;
 }
 
-type Tab = 'sources' | 'members' | 'audit';
+type Tab = 'sources' | 'members' | 'audit' | 'accuracy';
 
 export function Settings({ user, onClose, onSourcesChanged }: Props) {
   const [tab, setTab] = useState<Tab>('sources');
   const tabs: Array<{ id: Tab; label: string }> = [
     { id: 'sources', label: 'Data sources' },
     { id: 'members', label: 'Members' },
+    { id: 'accuracy', label: 'Accuracy' },
     { id: 'audit', label: 'Audit log' },
   ];
 
@@ -68,9 +73,110 @@ export function Settings({ user, onClose, onSourcesChanged }: Props) {
         <div className="settings__body">
           {tab === 'sources' && <SourcesPanel onSourcesChanged={onSourcesChanged} />}
           {tab === 'members' && <MembersPanel user={user} />}
+          {tab === 'accuracy' && <AccuracyPanel />}
           {tab === 'audit' && <AuditPanel />}
         </div>
       </div>
+    </div>
+  );
+}
+
+// -------------------------------------------------------------------- accuracy
+
+const EVAL_BADGE: Record<EvalCase['lastStatus'], string> = {
+  pass: 'answered',
+  fail: 'error',
+  error: 'error',
+  pending: 'chat',
+};
+
+function AccuracyPanel() {
+  const [cases, setCases] = useState<EvalCase[]>([]);
+  const [error, setError] = useState('');
+  const [running, setRunning] = useState(false);
+  const [summary, setSummary] = useState<{ passed: number; total: number } | null>(null);
+
+  const refresh = () => {
+    listEvals()
+      .then(setCases)
+      .catch((e) => setError((e as Error).message));
+  };
+  useEffect(refresh, []);
+
+  const run = async () => {
+    setRunning(true);
+    setError('');
+    try {
+      const r = await runEvals();
+      setCases(r.cases);
+      setSummary({ passed: r.passed, total: r.total });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const remove = async (id: string) => {
+    await deleteEval(id).catch(() => {});
+    setSummary(null);
+    refresh();
+  };
+
+  const pct = summary && summary.total > 0 ? Math.round((summary.passed / summary.total) * 100) : null;
+
+  return (
+    <div className="settings-section">
+      <div className="settings-section__head">
+        <div>
+          <h3>Accuracy tests</h3>
+          <p className="muted">
+            Questions you confirmed correct (via “✓ Mark correct” under a chat answer). Re-run them any
+            time to prove the assistant is still right on your data — and catch regressions.
+          </p>
+        </div>
+        <button type="button" className="btn-primary" onClick={run} disabled={running || cases.length === 0}>
+          {running ? 'Running…' : 'Run all'}
+        </button>
+      </div>
+
+      {error && <div className="settings-error">{error}</div>}
+      {summary && (
+        <div className={`test-result ${pct === 100 ? 'is-ok' : 'is-err'}`}>
+          Accuracy: {summary.passed}/{summary.total} correct ({pct}%)
+        </div>
+      )}
+
+      {cases.length === 0 ? (
+        <div className="settings-empty">
+          No accuracy tests yet. In a chat, verify an answer and click <strong>✓ Mark correct</strong> to
+          save it here.
+        </div>
+      ) : (
+        <ul className="source-list">
+          {cases.map((c) => (
+            <li key={c.id} className="source-list__item">
+              <div className="source-list__main">
+                <div className="source-list__name">
+                  <span className={`audit-badge audit-badge--${EVAL_BADGE[c.lastStatus]}`}>
+                    {c.lastStatus}
+                  </span>
+                  {c.question}
+                </div>
+                <div className="muted">
+                  {c.sourceName ?? 'any source'} · {c.expectedRowCount} row
+                  {c.expectedRowCount === 1 ? '' : 's'} expected
+                  {c.lastRunAt ? ` · last run ${new Date(c.lastRunAt).toLocaleString()}` : ''}
+                  {c.lastNote ? ` · ${c.lastNote}` : ''}
+                </div>
+              </div>
+              <button type="button" className="btn-ghost" onClick={() => remove(c.id)}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

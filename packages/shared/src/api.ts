@@ -157,6 +157,48 @@ export const AuditResponseSchema = z.object({
 });
 export type AuditResponse = z.infer<typeof AuditResponseSchema>;
 
+// ---------------------------------------------------------------------------
+//  Accuracy tests (evals) — /api/evals
+// ---------------------------------------------------------------------------
+
+export const EvalStatusSchema = z.enum(['pending', 'pass', 'fail', 'error']);
+export type EvalStatus = z.infer<typeof EvalStatusSchema>;
+
+/** A saved accuracy test (list view — the confirmed rows are not returned). */
+export const EvalCaseSchema = z.object({
+  id: z.string(),
+  sourceId: z.string().nullable(),
+  sourceName: z.string().nullable(),
+  question: z.string(),
+  expectedRowCount: z.number(),
+  lastStatus: EvalStatusSchema,
+  lastNote: z.string().nullable(),
+  lastRunAt: z.string().nullable(),
+  createdByEmail: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type EvalCase = z.infer<typeof EvalCaseSchema>;
+
+/** Confirm an answer as correct — saved as a golden test. */
+export const CreateEvalRequestSchema = z.object({
+  question: z.string().min(1),
+  sourceId: z.string().nullable().optional(),
+  sourceName: z.string().nullable().optional(),
+  columns: z.array(z.string()),
+  rows: z.array(RowSchema),
+});
+export type CreateEvalRequest = z.infer<typeof CreateEvalRequestSchema>;
+
+export const EvalsResponseSchema = z.object({ cases: z.array(EvalCaseSchema) });
+export type EvalsResponse = z.infer<typeof EvalsResponseSchema>;
+
+export const EvalRunResponseSchema = z.object({
+  passed: z.number(),
+  total: z.number(),
+  cases: z.array(EvalCaseSchema),
+});
+export type EvalRunResponse = z.infer<typeof EvalRunResponseSchema>;
+
 /** POST /api/sources/:id/reindex — re-introspect + re-embed a source's schema. */
 export const ReindexParamsSchema = z.object({
   id: z.string().min(1),
