@@ -1,29 +1,31 @@
-import type { PipelineStage } from '@ttsr/shared';
-import { DISPLAY_STAGES, STAGE_LABELS, type StageState, type Turn } from '../types.js';
+import { DISPLAY_STAGES, type Turn } from '../types.js';
 
-/** Horizontal stepper: routing → retrieval → generating SQL → validating → running → summarising. */
+/**
+ * A slim progress bar shown while an answer is being produced. It advances as
+ * the (internal) pipeline stages complete, but never exposes the stage names —
+ * users just see progress, not "routing / retrieval / generation".
+ */
 export function PipelineStatus({ turn }: { turn: Turn }) {
-  // Insert the self-correction step after generation only if it actually ran.
-  const stages: PipelineStage[] = turn.sawCorrection
-    ? DISPLAY_STAGES.flatMap((s) => (s === 'generation' ? [s, 'correction' as PipelineStage] : [s]))
-    : DISPLAY_STAGES;
+  const total = DISPLAY_STAGES.length;
+  const done = DISPLAY_STAGES.filter((s) => turn.stageStates[s] === 'done').length;
+  const active = DISPLAY_STAGES.some((s) => turn.stageStates[s] === 'active');
+  const errored = DISPLAY_STAGES.some((s) => turn.stageStates[s] === 'error');
+  // A little past the last completed stage so it feels alive; capped until done.
+  const pct = errored ? 100 : Math.max(6, Math.min(96, ((done + (active ? 0.5 : 0)) / total) * 100));
 
   return (
-    <ol className="stepper" aria-label="pipeline progress">
-      {stages.map((stage) => {
-        const state: StageState = turn.stageStates[stage] ?? 'pending';
-        return (
-          <li key={stage} className={`step step--${state}`}>
-            <span className="step__dot" aria-hidden>
-              {state === 'done' ? '✓' : state === 'error' ? '×' : ''}
-            </span>
-            <span className="step__label">
-              {STAGE_LABELS[stage]}
-              {stage === 'generation' && turn.attempt > 1 ? ` (try ${turn.attempt})` : ''}
-            </span>
-          </li>
-        );
-      })}
-    </ol>
+    <div
+      className="progress"
+      role="progressbar"
+      aria-valuenow={Math.round(pct)}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-label="Working"
+    >
+      <div
+        className={`progress__bar${errored ? ' progress__bar--error' : ''}`}
+        style={{ width: `${pct}%` }}
+      />
+    </div>
   );
 }
