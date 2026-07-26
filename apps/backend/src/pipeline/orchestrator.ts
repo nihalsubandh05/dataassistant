@@ -419,7 +419,13 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
           emit({ type: 'rows', columns: result.columns, rows: result.rows, rowCount: result.rowCount, chart: result.chart, chartRequested: result.chartRequested });
           emit({ type: 'narration', delta: result.summary });
           emit({ type: 'result', result });
-          await appendTurn(opts.sessionId, { question, summary: result.summary, sourceId: result.sourceId });
+          await appendTurn(opts.sessionId, {
+            question,
+            summary: result.summary,
+            sourceId: result.sourceId,
+            columns: result.columns.map((c) => c.name),
+            rows: result.rows,
+          });
           trace.end({ cached: true, rowCount: result.rowCount });
           logger.info({ cacheSourceKey }, 'cache hit');
           return result;
@@ -518,8 +524,15 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       );
     }
 
-    // Record this turn in conversation memory (drives follow-up resolution).
-    await appendTurn(opts.sessionId, { question, summary, sourceId: result.sourceId });
+    // Record this turn in conversation memory (drives follow-up resolution and
+    // lets follow-ups reference the actual result).
+    await appendTurn(opts.sessionId, {
+      question,
+      summary,
+      sourceId: result.sourceId,
+      columns: columns.map((c) => c.name),
+      rows,
+    });
 
     emit({ type: 'result', result });
     trace.end({ rowCount, federated, costUsd: usage.estimatedCostUsd });
