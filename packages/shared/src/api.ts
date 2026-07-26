@@ -171,6 +171,13 @@ export type ReindexParams = z.infer<typeof ReindexParamsSchema>;
 export const EngineSchema = z.string();
 export type Engine = z.infer<typeof EngineSchema>;
 
+/** Governed access scope for non-admin members (enforced at validation). */
+export const AccessScopeSchema = z.object({
+  tables: z.array(z.string()).optional(),
+  deniedColumns: z.array(z.string()).optional(),
+});
+export type AccessScope = z.infer<typeof AccessScopeSchema>;
+
 export const DataSourceSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -179,6 +186,8 @@ export const DataSourceSchema = z.object({
   instructions: z.string().nullable(),
   /** Connection string with any password masked — safe to show in the UI. */
   connectionSummary: z.string().nullable(),
+  /** Member access scope (null = full access). */
+  accessScope: AccessScopeSchema.nullable(),
   /** Number of schema chunks (tables/collections) currently embedded. */
   indexedChunks: z.number(),
   lastIndexedAt: z.string().nullable(),
@@ -272,6 +281,8 @@ export const UpdateSourceRequestSchema = z.object({
   name: z.string().min(1).optional(),
   currency: z.string().optional(),
   instructions: z.string().optional(),
+  /** Set the governed access scope (null clears it → full access). */
+  accessScope: AccessScopeSchema.nullable().optional(),
 });
 export type UpdateSourceRequest = z.infer<typeof UpdateSourceRequestSchema>;
 

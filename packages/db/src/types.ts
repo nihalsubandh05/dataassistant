@@ -3,6 +3,15 @@
 /** Connector id backing a source (e.g. "postgres", "mongodb", "sqlite", …). Open-ended. */
 export type Engine = string;
 
+/** What a non-admin member is allowed to query within a source. Enforced at the
+ *  SQL-validation layer, before execution. */
+export interface AccessScope {
+  /** Allowed tables/collections; empty/absent means all tables are allowed. */
+  tables?: string[];
+  /** Column names members may NOT query (name-based, fail-closed). */
+  deniedColumns?: string[];
+}
+
 export interface DataSourceRow {
   id: string;
   name: string;
@@ -17,6 +26,8 @@ export interface DataSourceRow {
   /** Admin-authored notes about this source — extra context the LLM uses when
    *  routing and generating queries. Never overwritten by indexing. */
   instructions: string | null;
+  /** Governed access scope for non-admin members (null = full access). */
+  accessScope: AccessScope | null;
   /** Read-only connection URL/URI to the target database. */
   connectionUrl: string;
   lastIndexedAt: Date | null;

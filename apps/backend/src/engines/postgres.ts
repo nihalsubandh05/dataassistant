@@ -94,9 +94,14 @@ export class PostgresEngine implements Engine {
     return buildCorrectionMessages(question, ctx, previousQuery, errorMessage, maxRows);
   }
 
-  validate(rawQuery: string, allowlist: Set<string>, maxRows: number): EngineValidation {
-    const v = validateSql(rawQuery, allowlist, maxRows);
-    if (!v.ok) return { ok: false, reason: v.reason };
+  validate(
+    rawQuery: string,
+    allowlist: Set<string>,
+    maxRows: number,
+    deniedColumns?: Set<string>,
+  ): EngineValidation {
+    const v = validateSql(rawQuery, allowlist, maxRows, deniedColumns);
+    if (!v.ok) return v.code ? { ok: false, reason: v.reason, code: v.code } : { ok: false, reason: v.reason };
     return {
       ok: true,
       query: v.sql,

@@ -1547,6 +1547,17 @@ body {
 .conn-readout .field__help {
   margin: 0;
 }
+.scope-block {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.scope-block h4 {
+  margin: 0;
+}
 .dropzone {
   display: block;
   border: 2px dashed var(--border-strong);

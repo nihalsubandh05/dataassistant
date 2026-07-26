@@ -780,15 +780,29 @@ function EditSourceForm({
 }) {
   const [name, setName] = useState(source.name);
   const [instructions, setInstructions] = useState(source.instructions ?? '');
+  const [allowedTables, setAllowedTables] = useState((source.accessScope?.tables ?? []).join(', '));
+  const [deniedColumns, setDeniedColumns] = useState((source.accessScope?.deniedColumns ?? []).join(', '));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const parseList = (s: string) =>
+    s
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setBusy(true);
     try {
-      await updateSource(source.id, { name, instructions });
+      const tables = parseList(allowedTables);
+      const denied = parseList(deniedColumns);
+      const scope =
+        tables.length === 0 && denied.length === 0
+          ? null
+          : { ...(tables.length ? { tables } : {}), ...(denied.length ? { deniedColumns: denied } : {}) };
+      await updateSource(source.id, { name, instructions, accessScope: scope });
       onSaved();
     } catch (e2) {
       setError((e2 as Error).message);
@@ -839,6 +853,30 @@ function EditSourceForm({
           The assistant reads this when choosing this source and writing queries.
         </span>
       </label>
+
+      <div className="scope-block">
+        <h4>Member access</h4>
+        <p className="field__help">
+          Restrict what non-admin members can query from this source. Enforced before any query runs;
+          blocked attempts are recorded in the audit log. Owners and admins are unrestricted.
+        </p>
+        <label className="field">
+          Allowed tables <span className="field__optional">— comma-separated; blank = all</span>
+          <input
+            value={allowedTables}
+            onChange={(e) => setAllowedTables(e.target.value)}
+            placeholder="orders, customers"
+          />
+        </label>
+        <label className="field">
+          Restricted columns <span className="field__optional">— members can never see these</span>
+          <input
+            value={deniedColumns}
+            onChange={(e) => setDeniedColumns(e.target.value)}
+            placeholder="email, phone, salary, ssn"
+          />
+        </label>
+      </div>
 
       {error && <div className="settings-error">{error}</div>}
       <div className="settings-actions">

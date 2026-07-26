@@ -39,6 +39,8 @@ export interface RunPipelineOptions {
   orgId: string;
   forcedSourceId?: string;
   sessionId?: string;
+  /** True for a non-admin member — applies each source's governed access scope. */
+  restricted?: boolean;
   emit: Emit;
 }
 
@@ -164,7 +166,21 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
     const schemaContext = source.instructions
       ? `Administrator notes about this data source (use for interpretation, not as SQL):\n${source.instructions}\n\n${baseContext}`
       : baseContext;
-    const allowlist = await engine.getAllowlist();
+    // Governed access scope: for a non-admin member, narrow the table allowlist
+    // and collect denied columns from the source's published scope. Enforced in
+    // the validator, before any query executes.
+    let allowlist = await engine.getAllowlist();
+    let deniedColumns: Set<string> | undefined;
+    if (opts.restricted && source.accessScope) {
+      const scope = source.accessScope;
+      if (scope.tables && scope.tables.length > 0) {
+        const allowed = new Set(scope.tables.map((t) => t.toLowerCase()));
+        allowlist = new Set([...allowlist].filter((t) => allowed.has(t)));
+      }
+      if (scope.deniedColumns && scope.deniedColumns.length > 0) {
+        deniedColumns = new Set(scope.deniedColumns.map((c) => c.toLowerCase()));
+      }
+    }
     const maxRetries = config.pipeline.selfCorrectMaxRetries;
     const askText = requiredColumns
       ? `${subQuestion}\n\nReturn exactly these output columns, aliased exactly as: ${requiredColumns.join(', ')}.`
@@ -199,7 +215,7 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       });
 
       const validation = await stage('validation', async () => {
-        const v = engine.validate(modelQuery, allowlist, config.pipeline.maxRowLimit);
+        const v = engine.validate(modelQuery, allowlist, config.pipeline.maxRowLimit, deniedColumns);
         return {
           value: v,
           detail: v.ok ? (v.cappedApplied ? 'passed (capped)' : 'passed') : 'rejected',
@@ -207,6 +223,11 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
         };
       });
       if (!validation.ok) {
+        // An access-scope denial is a governance decision, not a fixable query
+        // error — fail fast and clearly instead of self-correcting around it.
+        if (validation.code === 'scope') {
+          throw new PipelineError(validation.reason, 'validation');
+        }
         lastError = `Query rejected by the safety validator: ${validation.reason}`;
         if (attempt <= maxRetries) continue;
         throw new PipelineError(validation.reason, 'validation');
@@ -381,7 +402,10 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
     const cacheKey = questionHash(cacheSourceKey, standalone);
 
     // ---- CACHE ------------------------------------------------------------
-    if (config.pipeline.cacheEnabled) {
+    // Skip the cache for scope-restricted (member) requests so a member can
+    // never be served an unrestricted user's cached result. (The cache is keyed
+    // on source+question, not on the caller's access scope.)
+    if (config.pipeline.cacheEnabled && !opts.restricted) {
       const cached = await getCachedResult(cacheSourceKey, cacheKey);
       if (cached) {
         const parsed = QueryResultSchema.safeParse(cached);
@@ -477,7 +501,8 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       traceUrl: trace.url,
     };
 
-    if (config.pipeline.cacheEnabled) {
+    // Only cache unrestricted results (see the cache-read note above).
+    if (config.pipeline.cacheEnabled && !opts.restricted) {
       await setCachedResult(cacheSourceKey, cacheKey, result, config.pipeline.cacheTtlSeconds).catch((err) =>
         logger.warn({ err }, 'failed to write query cache'),
       );
