@@ -1,5 +1,6 @@
 import type {
   AuditEntry,
+  ColumnMeta,
   Connector,
   ConversationDetail,
   ConversationSummary,
@@ -9,6 +10,7 @@ import type {
   Member,
   OrgSummary,
   ReindexResponse,
+  Row,
   SchemaDetailResponse,
   StreamEvent,
   UpdateSourceRequest,
@@ -163,6 +165,27 @@ export async function deleteConversation(id: string): Promise<void> {
     credentials: 'include',
   });
   if (!res.ok) throw new Error(`Failed to delete chat (${res.status})`);
+}
+
+// -------------------------------------------------------------------- export
+/** Download a result as a real .xlsx (generated server-side via exceljs). */
+export async function downloadXlsx(filename: string, columns: ColumnMeta[], rows: Row[]): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/export/xlsx`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filename, columns: columns.map((c) => c.name), rows }),
+  });
+  if (!res.ok) throw new Error(`Excel export failed (${res.status})`);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 // -------------------------------------------------------------------- audit

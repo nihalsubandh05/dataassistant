@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { downloadXlsx } from '../api.js';
 import { downloadCsv } from '../csv.js';
 import { formatCost, formatMs } from '../format.js';
 import type { Turn } from '../types.js';
@@ -60,6 +61,25 @@ export function TurnCard({ turn, isDev }: { turn: Turn; isDev: boolean }) {
   // Charts appear by default only when the question asked; otherwise opt-in.
   const showChart = chartable && (turn.chartRequested || userWantsChart);
 
+  const exportName = (turn.sourceName || 'result').replace(/\s+/g, '-').toLowerCase();
+  const exportCsv = () => downloadCsv(exportName, turn.columns!, turn.rows!);
+  const exportExcel = () => void downloadXlsx(exportName, turn.columns!, turn.rows!).catch(() => {});
+
+  // When the user explicitly asked for a file ("give me an excel of…"), trigger
+  // the download once the result is ready — as well as showing the buttons.
+  const autoDone = useRef(false);
+  useEffect(() => {
+    if (autoDone.current || turn.status !== 'done' || !hasData) return;
+    if (turn.download === 'excel') {
+      autoDone.current = true;
+      void exportExcel();
+    } else if (turn.download === 'csv') {
+      autoDone.current = true;
+      exportCsv();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turn.status, turn.download, hasData]);
+
   return (
     <article className="turn" id={`turn-${turn.id}`}>
       <div className="turn__question">
@@ -94,24 +114,23 @@ export function TurnCard({ turn, isDev }: { turn: Turn; isDev: boolean }) {
               <ResultChart chart={turn.chart} columns={turn.columns!} rows={turn.rows!} />
             )}
             {hasData && <ResultTable columns={turn.columns!} rows={turn.rows!} />}
-            {chartable && !showChart && (
-              <button type="button" className="viz-button" onClick={() => setUserWantsChart(true)}>
-                📊 Visualize this
-              </button>
-            )}
           </>
         )}
 
         {/* Export the result — internal users live in spreadsheets. */}
         {!isChat && hasData && (
           <div className="result-actions">
-            <button
-              type="button"
-              className="viz-button"
-              onClick={() => downloadCsv(turn.sourceName || 'result', turn.columns!, turn.rows!)}
-            >
-              ⬇ Export CSV
+            <button type="button" className="viz-button" onClick={exportExcel}>
+              ⬇ Excel
             </button>
+            <button type="button" className="viz-button" onClick={exportCsv}>
+              ⬇ CSV
+            </button>
+            {chartable && !showChart && (
+              <button type="button" className="viz-button" onClick={() => setUserWantsChart(true)}>
+                📊 Chart
+              </button>
+            )}
           </div>
         )}
 

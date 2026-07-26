@@ -28,8 +28,10 @@ export interface Turn {
   question: string;
   /** How this message is answered: 'chat' (conversational) or 'data' (queried). */
   kind?: 'data' | 'chat';
-  /** How the answer is shown: 'table' of rows or 'text' explanation. */
-  presentation?: 'table' | 'text';
+  /** How the answer is shown: 'table', 'text' explanation, or a 'chart'. */
+  presentation?: 'table' | 'text' | 'chart';
+  /** A file the user asked to download the result as. */
+  download?: 'none' | 'csv' | 'excel';
   sourceName?: string;
   engine?: string;
   currency?: string;
