@@ -157,6 +157,31 @@ export async function runMigrations(
       id: '012_data_sources_instructions',
       sql: `ALTER TABLE data_sources ADD COLUMN IF NOT EXISTS instructions TEXT;`,
     },
+    {
+      // Persistent chat history: conversations + their messages, per user+org.
+      id: '013_conversations',
+      sql: `
+        CREATE TABLE IF NOT EXISTS conversations (
+          id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          org_id     BIGINT REFERENCES organizations(id) ON DELETE CASCADE,
+          user_id    BIGINT REFERENCES users(id) ON DELETE CASCADE,
+          title      TEXT NOT NULL DEFAULT 'New chat',
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS conversations_owner_idx
+          ON conversations (org_id, user_id, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS conversation_messages (
+          id              BIGSERIAL PRIMARY KEY,
+          conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          question        TEXT NOT NULL,
+          result          JSONB,
+          created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS conversation_messages_conv_idx
+          ON conversation_messages (conversation_id, id);`,
+    },
   ];
 
   const client = await pool.connect();

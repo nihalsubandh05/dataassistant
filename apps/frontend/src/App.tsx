@@ -1,6 +1,14 @@
-import type { DataSource, User } from '@ttsr/shared';
-import { useEffect, useRef, useState } from 'react';
-import { fetchMe, fetchSetupStatus, fetchSources, logout } from './api.js';
+import type { ConversationSummary, DataSource, User } from '@ttsr/shared';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  deleteConversation,
+  fetchMe,
+  fetchSetupStatus,
+  fetchSources,
+  getConversation,
+  listConversations,
+  logout,
+} from './api.js';
 import { AcceptInvite } from './components/AcceptInvite.js';
 import { Onboarding } from './components/Onboarding.js';
 import { Settings } from './components/Settings.js';
@@ -16,25 +24,60 @@ function detectDevMode(): boolean {
   return localStorage.getItem('devMode') === '1';
 }
 
-function EmptyState() {
+const EXAMPLE_QUESTIONS = [
+  'Give me a summary of what’s in this data',
+  'What are the top 5 records by value?',
+  'How many are there, broken down by category?',
+  'Show the trend over the last few months',
+];
+
+function EmptyState({
+  sources,
+  onExample,
+}: {
+  sources: DataSource[];
+  onExample: (q: string) => void;
+}) {
   return (
     <div className="empty-state">
-      <h2>Ask a question in plain English</h2>
-      <p>
-        The system routes to the right data source(s), retrieves the relevant schema, generates a
-        query, validates it (read-only, allowlisted), runs it, and summarises the result. Follow-up
-        questions work — try “…and just the top 3?”. Pick an example on the left or type your own.
-      </p>
+      <div className="empty-state__mark" aria-hidden>
+        ▦
+      </div>
+      <h2>Ask your company data in plain English</h2>
+      {sources.length > 0 ? (
+        <p className="empty-state__sources">
+          Connected: {sources.map((s) => s.name).join(' · ')}
+        </p>
+      ) : (
+        <p className="empty-state__sources">No data connected yet — an admin can add a source in Settings.</p>
+      )}
+      <div className="example-cards">
+        {EXAMPLE_QUESTIONS.map((q) => (
+          <button key={q} type="button" className="example-card" onClick={() => onExample(q)}>
+            {q}
+          </button>
+        ))}
+      </div>
+      <p className="empty-state__trust">Answers are read-only — your data is never modified.</p>
     </div>
   );
 }
 
 export function App() {
-  const { turns, ask, isStreaming } = useAsk();
   const [sources, setSources] = useState<DataSource[]>([]);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [input, setInput] = useState('');
   const isDev = detectDevMode();
   const messagesRef = useRef<HTMLDivElement>(null);
+
+  const refreshConversations = useCallback(() => {
+    listConversations()
+      .then(setConversations)
+      .catch(() => setConversations([]));
+  }, []);
+
+  const { turns, ask, isStreaming, conversationId, newChat, loadConversation } =
+    useAsk(refreshConversations);
 
   // --- routing (no router lib — path-based pages: /settings, /accept-invite) ---
   const [path, setPath] = useState(window.location.pathname);
@@ -83,14 +126,14 @@ export function App() {
   useEffect(() => {
     if (!authed) return;
     loadSources();
-  }, [authed]);
+    refreshConversations();
+  }, [authed, refreshConversations]);
 
   useEffect(() => {
     const el = messagesRef.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [turns]);
 
-  // After a successful login/signup/accept, drop back to the app root.
   const onLoggedIn = (u: User) => {
     setUser(u);
     setNeedsSetup(false);
@@ -116,22 +159,29 @@ export function App() {
     void ask(question);
   };
 
-  const selectTurn = (id: string) => {
-    document.getElementById(`turn-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const openConversation = (id: string) => {
+    getConversation(id)
+      .then((c) => loadConversation(c.id, c.messages))
+      .catch(() => {});
+  };
+
+  const removeConversation = async (id: string) => {
+    await deleteConversation(id).catch(() => {});
+    if (id === conversationId) newChat();
+    refreshConversations();
   };
 
   const handleLogout = async () => {
     await logout();
     setUser(null);
+    newChat();
     navigate('/');
   };
 
   // Settings is its own page (role-gated). Guard so a non-admin URL just redirects.
   if (path === '/settings') {
     if (user && (user.role === 'owner' || user.role === 'admin')) {
-      return (
-        <Settings user={user} onClose={() => navigate('/')} onSourcesChanged={loadSources} />
-      );
+      return <Settings user={user} onClose={() => navigate('/')} onSourcesChanged={loadSources} />;
     }
     return (
       <div className="app-loading">
@@ -143,21 +193,21 @@ export function App() {
   return (
     <div className="app">
       <Sidebar
-        sources={sources}
-        turns={turns}
-        disabled={isStreaming}
-        isDev={isDev}
+        conversations={conversations}
+        currentConversationId={conversationId}
         user={user}
-        onExample={submit}
-        onSelectTurn={selectTurn}
+        isDev={isDev}
+        onNewChat={newChat}
+        onSelectConversation={openConversation}
+        onDeleteConversation={removeConversation}
         onLogout={handleLogout}
         onOpenSettings={() => navigate('/settings')}
       />
 
       <main className="main">
-        <div className="messages" ref={messagesRef}>
+        <div className={`messages${turns.length === 0 ? ' messages--empty' : ''}`} ref={messagesRef}>
           {turns.length === 0 ? (
-            <EmptyState />
+            <EmptyState sources={sources} onExample={submit} />
           ) : (
             turns.map((t) => <TurnCard key={t.id} turn={t} isDev={isDev} />)
           )}
