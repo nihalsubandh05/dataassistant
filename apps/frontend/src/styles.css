@@ -292,8 +292,23 @@ body {
 
 .result-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  margin: 10px 0 2px;
+  margin: 12px 0 2px;
+}
+.result-actions .viz-button {
+  margin-top: 0;
+}
+.viz-button--primary {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+.viz-button--primary:hover {
+  filter: brightness(1.05);
+}
+.chart-wrap {
+  margin-top: 8px;
 }
 
 /* audit log */

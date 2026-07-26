@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { downloadXlsx } from '../api.js';
+import { downloadChartPng } from '../chartExport.js';
 import { downloadCsv } from '../csv.js';
 import { formatCost, formatMs } from '../format.js';
 import type { Turn } from '../types.js';
@@ -54,31 +55,24 @@ export function TurnCard({ turn, isDev }: { turn: Turn; isDev: boolean }) {
   const [showData, setShowData] = useState(false);
 
   const isChat = turn.kind === 'chat';
-  // Prose answers (details about one thing) lead with text and tuck the table away.
   const isText = turn.presentation === 'text';
+  const isChartReq = turn.presentation === 'chart';
+  const wantsFile = turn.download === 'excel' || turn.download === 'csv';
   const hasData = Boolean(turn.rows && turn.columns && turn.rows.length > 0);
   const chartable = Boolean(turn.chart && turn.chart.type !== 'none' && hasData);
-  // Charts appear by default only when the question asked; otherwise opt-in.
-  const showChart = chartable && (turn.chartRequested || userWantsChart);
+  // Show a chart when the question asked for one (or the user opts in) and it's chartable.
+  const showChart = chartable && (isChartReq || userWantsChart);
+  // The table is the PRIMARY view only for a plain table answer — not when the
+  // answer is a chart, a file download, or a prose explanation. In those cases
+  // it's tucked behind a "Show data" toggle. Table is also the safe fallback.
+  const showTablePrimary = !isChat && hasData && !showChart && !wantsFile && !isText;
+  const showDataToggle = !isChat && hasData && !showTablePrimary;
 
+  const chartRef = useRef<HTMLDivElement>(null);
   const exportName = (turn.sourceName || 'result').replace(/\s+/g, '-').toLowerCase();
   const exportCsv = () => downloadCsv(exportName, turn.columns!, turn.rows!);
   const exportExcel = () => void downloadXlsx(exportName, turn.columns!, turn.rows!).catch(() => {});
-
-  // When the user explicitly asked for a file ("give me an excel of…"), trigger
-  // the download once the result is ready — as well as showing the buttons.
-  const autoDone = useRef(false);
-  useEffect(() => {
-    if (autoDone.current || turn.status !== 'done' || !hasData) return;
-    if (turn.download === 'excel') {
-      autoDone.current = true;
-      void exportExcel();
-    } else if (turn.download === 'csv') {
-      autoDone.current = true;
-      exportCsv();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [turn.status, turn.download, hasData]);
+  const exportPng = () => downloadChartPng(chartRef.current, exportName);
 
   return (
     <article className="turn" id={`turn-${turn.id}`}>
@@ -98,8 +92,15 @@ export function TurnCard({ turn, isDev }: { turn: Turn; isDev: boolean }) {
 
         {turn.summary && <p className="summary">{turn.summary}</p>}
 
-        {/* Conversational replies stop here — no table, chart, or source meta. */}
-        {!isChat && isText && hasData && (
+        {showChart && turn.chart && (
+          <div className="chart-wrap" ref={chartRef}>
+            <ResultChart chart={turn.chart} columns={turn.columns!} rows={turn.rows!} />
+          </div>
+        )}
+
+        {showTablePrimary && <ResultTable columns={turn.columns!} rows={turn.rows!} />}
+
+        {showDataToggle && (
           <div className="data-disclosure">
             <button type="button" className="viz-button" onClick={() => setShowData((v) => !v)}>
               {showData ? '▾ Hide data' : `▸ Show data (${turn.rowCount} row${turn.rowCount === 1 ? '' : 's'})`}
@@ -108,25 +109,29 @@ export function TurnCard({ turn, isDev }: { turn: Turn; isDev: boolean }) {
           </div>
         )}
 
-        {!isChat && !isText && (
-          <>
-            {showChart && turn.chart && (
-              <ResultChart chart={turn.chart} columns={turn.columns!} rows={turn.rows!} />
-            )}
-            {hasData && <ResultTable columns={turn.columns!} rows={turn.rows!} />}
-          </>
-        )}
-
-        {/* Export the result — internal users live in spreadsheets. */}
+        {/* Downloads + visualization — the requested format is highlighted. */}
         {!isChat && hasData && (
           <div className="result-actions">
-            <button type="button" className="viz-button" onClick={exportExcel}>
-              ⬇ Excel
+            <button
+              type="button"
+              className={`viz-button${turn.download === 'excel' ? ' viz-button--primary' : ''}`}
+              onClick={exportExcel}
+            >
+              ⬇ {turn.download === 'excel' ? 'Download Excel' : 'Excel'}
             </button>
-            <button type="button" className="viz-button" onClick={exportCsv}>
-              ⬇ CSV
+            <button
+              type="button"
+              className={`viz-button${turn.download === 'csv' ? ' viz-button--primary' : ''}`}
+              onClick={exportCsv}
+            >
+              ⬇ {turn.download === 'csv' ? 'Download CSV' : 'CSV'}
             </button>
-            {chartable && !showChart && (
+            {showChart && (
+              <button type="button" className="viz-button" onClick={exportPng}>
+                ⬇ PNG
+              </button>
+            )}
+            {!showChart && chartable && (
               <button type="button" className="viz-button" onClick={() => setUserWantsChart(true)}>
                 📊 Chart
               </button>
