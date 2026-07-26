@@ -422,10 +422,17 @@ body {
   padding: 28px clamp(16px, 5vw, 56px);
 }
 
+.messages__inner {
+  display: flex;
+  flex-direction: column;
+}
 .messages--empty {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.messages--empty .messages__inner {
+  margin: auto;
 }
 .empty-state {
   max-width: 640px;
