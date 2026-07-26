@@ -2,11 +2,17 @@ import type { DataSourceRow } from '@ttsr/db';
 import type { ChatMessage, TokenUsage } from '@ttsr/llm';
 import { llm } from '../services/llm.js';
 
+export type ChartTypeChoice = 'bar' | 'line' | 'area' | 'pie' | 'auto';
+
 export interface Classification {
   /** 'data' → query a source; 'chat' → answer conversationally. */
   intent: 'data' | 'chat';
-  /** For data answers: 'table' of rows vs a 'text' explanation. */
-  presentation: 'table' | 'text';
+  /** How to present a data answer: table, prose text, or a chart. */
+  presentation: 'table' | 'text' | 'chart';
+  /** When presentation is 'chart', the chart type to use ('auto' = system picks). */
+  chartType: ChartTypeChoice;
+  /** A file the user asked to download the result as. */
+  download: 'none' | 'csv' | 'excel';
 }
 
 export interface ClassifyResult {
@@ -30,7 +36,12 @@ export async function classifyMessage(
   // With no sources connected, nothing can be queried — always chat.
   if (sources.length === 0) {
     const now = new Date();
-    return { classification: { intent: 'chat', presentation: 'text' }, usage: null, startTime: now, endTime: now };
+    return {
+      classification: { intent: 'chat', presentation: 'text', chartType: 'auto', download: 'none' },
+      usage: null,
+      startTime: now,
+      endTime: now,
+    };
   }
 
   const sourceList = sources
@@ -42,15 +53,29 @@ export async function classifyMessage(
     {
       role: 'system',
       content: `You route a user's message to a data assistant. Reply with JSON only:
-{"intent":"data"|"chat","presentation":"table"|"text"}
+{"intent":"data"|"chat","presentation":"table"|"text"|"chart","chartType":"bar"|"line"|"area"|"pie"|"auto","download":"none"|"csv"|"excel"}
 
 intent:
 - "data" — answering requires querying the connected data sources below (facts, numbers, records, lookups).
 - "chat" — conversational: greetings, thanks, small talk, "what can you do", help, or anything not answerable from the data.
 
 presentation (only used when intent is "data"):
-- "table" — the user wants a list, ranking, breakdown, comparison, trend, or many records ("top 5", "list", "by region", "compare", "per month", "how many").
-- "text" — the user wants details about ONE specific item or a short explanatory answer ("tell me about X", "details on order 123", "what's the status of…", "describe…").
+- "chart" — the user asks for a chart / graph / plot / visualization / "visualize" / "show me a … chart", OR a visual is clearly the best way to answer a comparison/trend/breakdown they asked to "show".
+- "text" — the user wants details about ONE specific item or a short explanatory answer ("tell me about X", "details on order 123", "describe…").
+- "table" — otherwise (lists, rankings, breakdowns, "how many", raw records).
+
+chartType (only meaningful when presentation is "chart"):
+- "bar" — comparisons/rankings across categories ("top 5 by revenue", "sales by region").
+- "line" or "area" — trends over time ("monthly revenue", "over the last year").
+- "pie" — parts of a whole with few categories ("share by category").
+- "auto" — a chart is wanted but the best type isn't specified; let the system choose.
+- If the user names a type explicitly ("bar chart", "line graph", "pie chart"), use it. Otherwise "auto".
+
+download:
+- "excel" — the user asks for Excel / xlsx / a spreadsheet ("give me excel", "as an excel file").
+- "csv" — the user asks for CSV or a downloadable file/export without saying Excel.
+- "none" — no file was requested.
+(download and chart are independent: a user can ask for "an excel of the top 5" → presentation table + download excel.)
 
 Recent conversation (for follow-ups):
 ${historyText}
@@ -67,12 +92,22 @@ ${sourceList}`,
 
   let intent: Classification['intent'] = 'data';
   let presentation: Classification['presentation'] = 'table';
+  let chartType: ChartTypeChoice = 'auto';
+  let download: Classification['download'] = 'none';
   try {
     const parsed = JSON.parse(res.text) as Partial<Classification>;
     if (parsed.intent === 'chat' || parsed.intent === 'data') intent = parsed.intent;
-    if (parsed.presentation === 'table' || parsed.presentation === 'text') presentation = parsed.presentation;
+    if (parsed.presentation && ['table', 'text', 'chart'].includes(parsed.presentation)) {
+      presentation = parsed.presentation;
+    }
+    if (parsed.chartType && ['bar', 'line', 'area', 'pie', 'auto'].includes(parsed.chartType)) {
+      chartType = parsed.chartType;
+    }
+    if (parsed.download && ['none', 'csv', 'excel'].includes(parsed.download)) {
+      download = parsed.download;
+    }
   } catch {
     // Fall back to a data/table answer on unparseable output.
   }
-  return { classification: { intent, presentation }, usage: res.usage, startTime, endTime };
+  return { classification: { intent, presentation, chartType, download }, usage: res.usage, startTime, endTime };
 }

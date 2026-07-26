@@ -300,11 +300,12 @@ export const ConversationEventSchema = z.object({
 });
 
 /** Emitted once, early: how this message is being answered. Lets the UI adapt
- *  before any rows arrive (chat answer vs data table vs prose explanation). */
+ *  before any rows arrive (chat vs table vs prose vs chart, and any download). */
 export const ModeEventSchema = z.object({
   type: z.literal('mode'),
   kind: z.enum(['data', 'chat']),
-  presentation: z.enum(['table', 'text']),
+  presentation: z.enum(['table', 'text', 'chart']),
+  download: z.enum(['none', 'csv', 'excel']).default('none'),
 });
 
 /** A pipeline stage started or finished (drives the progress UI). */

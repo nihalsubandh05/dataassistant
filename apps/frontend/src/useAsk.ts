@@ -26,6 +26,7 @@ function turnFromResult(question: string, result: QueryResult | null): Turn {
     status: 'done',
     kind: result.kind,
     presentation: result.presentation,
+    download: result.download,
     sourceName: result.sourceName,
     engine: result.engine,
     currency: result.currency,
@@ -46,7 +47,7 @@ function turnFromResult(question: string, result: QueryResult | null): Turn {
 function applyEvent(turn: Turn, event: StreamEvent): Turn {
   switch (event.type) {
     case 'mode':
-      return { ...turn, kind: event.kind, presentation: event.presentation };
+      return { ...turn, kind: event.kind, presentation: event.presentation, download: event.download };
     case 'stage': {
       const state = event.status === 'start' ? 'active' : event.detail === 'error' ? 'error' : 'done';
       return {
@@ -77,6 +78,7 @@ function applyEvent(turn: Turn, event: StreamEvent): Turn {
         result: event.result,
         kind: event.result.kind,
         presentation: event.result.presentation,
+        download: event.result.download,
         cached: event.result.cached,
         sourceName: event.result.sourceName,
         engine: event.result.engine,

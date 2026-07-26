@@ -72,8 +72,11 @@ export const QueryResultSchema = z.object({
   question: z.string(),
   /** 'data' answered by querying a source; 'chat' answered conversationally. */
   kind: z.enum(['data', 'chat']).default('data'),
-  /** How the answer should be shown: a 'table' of rows or a 'text' explanation. */
-  presentation: z.enum(['table', 'text']).default('table'),
+  /** How the answer should be shown: a 'table' of rows, a 'text' explanation,
+   *  or a 'chart' (visualization). */
+  presentation: z.enum(['table', 'text', 'chart']).default('table'),
+  /** A file the user asked to download the result as (else 'none'). */
+  download: z.enum(['none', 'csv', 'excel']).default('none'),
   sourceId: z.string(),
   sourceName: z.string(),
   /** Query engine that answered ('postgres' | 'mongodb'). */

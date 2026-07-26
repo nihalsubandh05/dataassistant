@@ -19,7 +19,7 @@ import { appPool } from '../services/sources.js';
 import { questionHash } from '../util/hash.js';
 import { answerChat } from './chat.js';
 import { classifyMessage } from './classify.js';
-import { suggestChart, wantsChart } from './chart.js';
+import { suggestChart } from './chart.js';
 import { condenseQuestion } from './condense.js';
 import { combineFederated, type StepResult } from './federate.js';
 import { generateQuery } from './generate.js';
@@ -66,7 +66,6 @@ function fieldNames(metadata: Record<string, unknown>): string[] {
 
 export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult> {
   const { question, forcedSourceId, emit } = opts;
-  const chartRequested = wantsChart(question);
 
   const trace = observability.startTrace({
     name: 'ask',
@@ -291,7 +290,12 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
     }
     const isChat = cls.classification.intent === 'chat';
     const presentation = isChat ? 'text' : cls.classification.presentation;
-    emit({ type: 'mode', kind: isChat ? 'chat' : 'data', presentation });
+    const download = isChat ? 'none' : cls.classification.download;
+    const chartRequested = presentation === 'chart';
+    const requestedChartType = cls.classification.chartType;
+    // Narration is table-style for both table and chart answers (a chart is shown).
+    const narrationPresentation = presentation === 'text' ? 'text' : 'table';
+    emit({ type: 'mode', kind: isChat ? 'chat' : 'data', presentation, download });
 
     // ---- CHAT: answer conversationally, no SQL ----------------------------
     if (isChat) {
@@ -313,6 +317,7 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
         question,
         kind: 'chat',
         presentation: 'text',
+        download: 'none',
         sourceId: '',
         sourceName: '',
         engine: '',
@@ -410,7 +415,7 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       if (cached) {
         const parsed = QueryResultSchema.safeParse(cached);
         if (parsed.success) {
-          const result: QueryResult = { ...parsed.data, kind: 'data', presentation, cached: true, traceId: trace.id, traceUrl: trace.url };
+          const result: QueryResult = { ...parsed.data, kind: 'data', presentation, download, chartRequested, cached: true, traceId: trace.id, traceUrl: trace.url };
           emit({ type: 'rows', columns: result.columns, rows: result.rows, rowCount: result.rowCount, chart: result.chart, chartRequested: result.chartRequested });
           emit({ type: 'narration', delta: result.summary });
           emit({ type: 'result', result });
@@ -456,13 +461,17 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
 
     // ---- Rows + chart ----------------------------------------------------
     const rowCount = rows.length;
-    const chart = suggestChart(columns, rows);
+    let chart = suggestChart(columns, rows);
+    // Honor an explicitly requested chart type (else keep the heuristic pick).
+    if (chartRequested && chart && chart.type !== 'none' && requestedChartType !== 'auto') {
+      chart = { ...chart, type: requestedChartType };
+    }
     emit({ type: 'rows', columns, rows, rowCount, chart, chartRequested });
 
     // ---- NARRATE ---------------------------------------------------------
     const summary = await stage('narration', async () => {
       const { rows: sanitized, truncated } = sanitizeRowsForNarration(rows);
-      const messages = buildNarrationMessages(standalone, displayQuery, sanitized, rowCount, truncated, primary.instructions, presentation);
+      const messages = buildNarrationMessages(standalone, displayQuery, sanitized, rowCount, truncated, primary.instructions, narrationPresentation);
       const out = await narrate(messages, (delta) => emit({ type: 'narration', delta }));
       usageParts.push(out.usage);
       trace.recordGeneration({
@@ -482,6 +491,7 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       question,
       kind: 'data',
       presentation,
+      download,
       sourceId: federated ? stepSources.map((s) => s.id).join('+') : primary.id,
       sourceName: federated ? stepSources.map((s) => s.name).join(' + ') : primary.name,
       engine: federated ? 'federated' : primary.engine,
