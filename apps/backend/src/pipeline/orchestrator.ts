@@ -377,7 +377,19 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       if (!embedding) throw new PipelineError('Failed to embed the question.', 'routing');
 
       const allSources = orgSources;
-      const plan = await decidePlan(standalone, allSources, forcedSourceId, embedding);
+      // For a follow-up (rewritten from conversation context), stay within the
+      // source(s) the conversation is already using — a "give me more details
+      // about this" should not jump to an unrelated source where the entity
+      // doesn't exist.
+      let planSources = allSources;
+      if (condensed.rewritten && !forcedSourceId) {
+        const recentIds = new Set(
+          history.flatMap((h) => (h.sourceId ? h.sourceId.split('+') : [])).filter(Boolean),
+        );
+        const narrowed = allSources.filter((s) => recentIds.has(s.id));
+        if (narrowed.length > 0) planSources = narrowed;
+      }
+      const plan = await decidePlan(standalone, planSources, forcedSourceId, embedding);
 
       const stepSources = plan.steps.map((s) => allSources.find((a) => a.id === s.sourceId)!);
       const federated = plan.steps.length > 1;
