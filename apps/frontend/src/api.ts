@@ -1,4 +1,5 @@
 import type {
+  AuditEntry,
   Connector,
   ConversationDetail,
   ConversationSummary,
@@ -162,6 +163,13 @@ export async function deleteConversation(id: string): Promise<void> {
     credentials: 'include',
   });
   if (!res.ok) throw new Error(`Failed to delete chat (${res.status})`);
+}
+
+// -------------------------------------------------------------------- audit
+export async function listAudit(): Promise<AuditEntry[]> {
+  const res = await fetch(`${API_BASE}/api/audit`, withCreds);
+  if (!res.ok) throw new Error(`Failed to load audit log (${res.status})`);
+  return ((await res.json()) as { entries: AuditEntry[] }).entries;
 }
 
 // -------------------------------------------------------------------- auth
