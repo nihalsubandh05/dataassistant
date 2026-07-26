@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { downloadXlsx } from '../api.js';
+import { downloadXlsx, markCorrect } from '../api.js';
 import { downloadChartPng } from '../chartExport.js';
 import { downloadCsv } from '../csv.js';
 import { formatCost, formatMs } from '../format.js';
@@ -50,9 +50,18 @@ function MetaFooter({ turn, isDev }: { turn: Turn; isDev: boolean }) {
   );
 }
 
-export function TurnCard({ turn, isDev }: { turn: Turn; isDev: boolean }) {
+export function TurnCard({
+  turn,
+  isDev,
+  canMarkCorrect = false,
+}: {
+  turn: Turn;
+  isDev: boolean;
+  canMarkCorrect?: boolean;
+}) {
   const [userWantsChart, setUserWantsChart] = useState(false);
   const [showData, setShowData] = useState(false);
+  const [marked, setMarked] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   const isChat = turn.kind === 'chat';
   const isText = turn.presentation === 'text';
@@ -73,6 +82,23 @@ export function TurnCard({ turn, isDev }: { turn: Turn; isDev: boolean }) {
   const exportCsv = () => downloadCsv(exportName, turn.columns!, turn.rows!);
   const exportExcel = () => void downloadXlsx(exportName, turn.columns!, turn.rows!).catch(() => {});
   const exportPng = () => downloadChartPng(chartRef.current, exportName);
+
+  const saveCorrect = async () => {
+    if (!turn.result || !hasData) return;
+    setMarked('saving');
+    try {
+      await markCorrect({
+        question: turn.question,
+        sourceId: turn.result.sourceId || null,
+        sourceName: turn.sourceName || null,
+        columns: turn.columns!.map((c) => c.name),
+        rows: turn.rows!,
+      });
+      setMarked('saved');
+    } catch {
+      setMarked('idle');
+    }
+  };
 
   return (
     <article className="turn" id={`turn-${turn.id}`}>
@@ -134,6 +160,17 @@ export function TurnCard({ turn, isDev }: { turn: Turn; isDev: boolean }) {
             {!showChart && chartable && (
               <button type="button" className="viz-button" onClick={() => setUserWantsChart(true)}>
                 📊 Chart
+              </button>
+            )}
+            {canMarkCorrect && turn.status === 'done' && (
+              <button
+                type="button"
+                className="viz-button"
+                onClick={saveCorrect}
+                disabled={marked !== 'idle'}
+                title="Confirm this answer is correct — saves it as an accuracy test"
+              >
+                {marked === 'saved' ? '✓ Saved to tests' : marked === 'saving' ? 'Saving…' : '✓ Mark correct'}
               </button>
             )}
           </div>

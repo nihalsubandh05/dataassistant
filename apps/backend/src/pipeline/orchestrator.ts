@@ -41,6 +41,8 @@ export interface RunPipelineOptions {
   sessionId?: string;
   /** True for a non-admin member — applies each source's governed access scope. */
   restricted?: boolean;
+  /** Skip the query cache (accuracy runs must exercise fresh generation). */
+  bypassCache?: boolean;
   emit: Emit;
 }
 
@@ -422,7 +424,7 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
     // Skip the cache for scope-restricted (member) requests so a member can
     // never be served an unrestricted user's cached result. (The cache is keyed
     // on source+question, not on the caller's access scope.)
-    if (config.pipeline.cacheEnabled && !opts.restricted) {
+    if (config.pipeline.cacheEnabled && !opts.restricted && !opts.bypassCache) {
       const cached = await getCachedResult(cacheSourceKey, cacheKey);
       if (cached) {
         const parsed = QueryResultSchema.safeParse(cached);
@@ -529,8 +531,8 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       traceUrl: trace.url,
     };
 
-    // Only cache unrestricted results (see the cache-read note above).
-    if (config.pipeline.cacheEnabled && !opts.restricted) {
+    // Only cache unrestricted, non-eval results (see the cache-read note above).
+    if (config.pipeline.cacheEnabled && !opts.restricted && !opts.bypassCache) {
       await setCachedResult(cacheSourceKey, cacheKey, result, config.pipeline.cacheTtlSeconds).catch((err) =>
         logger.warn({ err }, 'failed to write query cache'),
       );

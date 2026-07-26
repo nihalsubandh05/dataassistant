@@ -2,6 +2,9 @@ import type {
   AuditEntry,
   ColumnMeta,
   Connector,
+  CreateEvalRequest,
+  EvalCase,
+  EvalRunResponse,
   ConversationDetail,
   ConversationSummary,
   CreateSourceRequest,
@@ -193,6 +196,34 @@ export async function listAudit(): Promise<AuditEntry[]> {
   const res = await fetch(`${API_BASE}/api/audit`, withCreds);
   if (!res.ok) throw new Error(`Failed to load audit log (${res.status})`);
   return ((await res.json()) as { entries: AuditEntry[] }).entries;
+}
+
+// ------------------------------------------------------------------- accuracy
+export async function markCorrect(input: CreateEvalRequest): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/evals`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(`Failed to save test (${res.status})`);
+}
+export async function listEvals(): Promise<EvalCase[]> {
+  const res = await fetch(`${API_BASE}/api/evals`, withCreds);
+  if (!res.ok) throw new Error(`Failed to load tests (${res.status})`);
+  return ((await res.json()) as { cases: EvalCase[] }).cases;
+}
+export async function deleteEval(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/evals/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  });
+  if (!res.ok) throw new Error(`Failed to delete test (${res.status})`);
+}
+export async function runEvals(): Promise<EvalRunResponse> {
+  const res = await fetch(`${API_BASE}/api/evals/run`, { method: 'POST', credentials: 'include' });
+  if (!res.ok) throw new Error(`Run failed (${res.status})`);
+  return (await res.json()) as EvalRunResponse;
 }
 
 // -------------------------------------------------------------------- auth

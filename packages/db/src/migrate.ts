@@ -214,6 +214,26 @@ export async function runMigrations(
       id: '015_data_sources_access_scope',
       sql: `ALTER TABLE data_sources ADD COLUMN IF NOT EXISTS access_scope JSONB;`,
     },
+    {
+      // Accuracy tests: an admin-confirmed question + its correct result, re-run
+      // to catch regressions. The eval set grows from real usage ("mark correct").
+      id: '016_eval_cases',
+      sql: `
+        CREATE TABLE IF NOT EXISTS eval_cases (
+          id               BIGSERIAL PRIMARY KEY,
+          org_id           BIGINT REFERENCES organizations(id) ON DELETE CASCADE,
+          source_id        TEXT,
+          source_name      TEXT,
+          question         TEXT NOT NULL,
+          expected         JSONB NOT NULL,
+          last_status      TEXT NOT NULL DEFAULT 'pending',
+          last_note        TEXT,
+          last_run_at      TIMESTAMPTZ,
+          created_by_email TEXT,
+          created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS eval_cases_org_idx ON eval_cases (org_id, created_at DESC);`,
+    },
   ];
 
   const client = await pool.connect();

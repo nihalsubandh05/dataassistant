@@ -8,3 +8,4 @@ export * from './users.js';
 export * from './orgs.js';
 export * from './conversations.js';
 export * from './audit.js';
+export * from './evals.js';

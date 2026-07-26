@@ -240,7 +240,14 @@ export function App() {
           {turns.length === 0 ? (
             <EmptyState sources={sources} onExample={submit} />
           ) : (
-            turns.map((t) => <TurnCard key={t.id} turn={t} isDev={isDev} />)
+            turns.map((t) => (
+              <TurnCard
+                key={t.id}
+                turn={t}
+                isDev={isDev}
+                canMarkCorrect={user?.role === 'owner' || user?.role === 'admin'}
+              />
+            ))
           )}
         </div>
 
