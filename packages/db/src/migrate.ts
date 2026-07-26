@@ -182,6 +182,32 @@ export async function runMigrations(
         CREATE INDEX IF NOT EXISTS conversation_messages_conv_idx
           ON conversation_messages (conversation_id, id);`,
     },
+    {
+      // Append-only audit log: every question, the query it produced, and the
+      // decision (answered / blocked / error). The governance/trust artifact.
+      // user_email is denormalized so the record survives user deletion.
+      id: '014_audit_log',
+      sql: `
+        CREATE TABLE IF NOT EXISTS audit_log (
+          id              BIGSERIAL PRIMARY KEY,
+          org_id          BIGINT REFERENCES organizations(id) ON DELETE CASCADE,
+          user_id         BIGINT REFERENCES users(id) ON DELETE SET NULL,
+          user_email      TEXT,
+          conversation_id UUID,
+          source_id       TEXT,
+          source_name     TEXT,
+          engine          TEXT,
+          question        TEXT NOT NULL,
+          generated_query TEXT,
+          decision        TEXT NOT NULL,
+          detail          TEXT,
+          row_count       INTEGER,
+          cost_usd        DOUBLE PRECISION,
+          latency_ms      INTEGER,
+          created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS audit_log_org_idx ON audit_log (org_id, created_at DESC);`,
+    },
   ];
 
   const client = await pool.connect();

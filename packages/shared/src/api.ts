@@ -129,6 +129,34 @@ export const ConversationDetailSchema = z.object({
 });
 export type ConversationDetail = z.infer<typeof ConversationDetailSchema>;
 
+// ---------------------------------------------------------------------------
+//  Audit log (governance) — GET /api/audit
+// ---------------------------------------------------------------------------
+
+export const AuditDecisionSchema = z.enum(['answered', 'chat', 'blocked', 'error']);
+export type AuditDecision = z.infer<typeof AuditDecisionSchema>;
+
+export const AuditEntrySchema = z.object({
+  id: z.string(),
+  createdAt: z.string(),
+  userEmail: z.string().nullable(),
+  question: z.string(),
+  sourceName: z.string().nullable(),
+  engine: z.string().nullable(),
+  generatedQuery: z.string().nullable(),
+  decision: AuditDecisionSchema,
+  detail: z.string().nullable(),
+  rowCount: z.number().nullable(),
+  costUsd: z.number().nullable(),
+  latencyMs: z.number().nullable(),
+});
+export type AuditEntry = z.infer<typeof AuditEntrySchema>;
+
+export const AuditResponseSchema = z.object({
+  entries: z.array(AuditEntrySchema),
+});
+export type AuditResponse = z.infer<typeof AuditResponseSchema>;
+
 /** POST /api/sources/:id/reindex — re-introspect + re-embed a source's schema. */
 export const ReindexParamsSchema = z.object({
   id: z.string().min(1),

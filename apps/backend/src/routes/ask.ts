@@ -1,9 +1,10 @@
-import { appendMessage, createConversation, getConversation } from '@ttsr/db';
+import { appendAudit, appendMessage, createConversation, getConversation } from '@ttsr/db';
 import { AskRequestSchema, type StreamEvent } from '@ttsr/shared';
 import { Router } from 'express';
 import { logger } from '../logger.js';
 import { activeOrgId } from '../middleware/auth.js';
 import { runPipeline } from '../pipeline/orchestrator.js';
+import { PipelineError } from '../pipeline/types.js';
 import { appPool } from '../services/sources.js';
 
 export const askRouter = Router();
@@ -47,6 +48,8 @@ askRouter.post('/ask', async (req, res) => {
 
   const orgId = await activeOrgId(req);
   const uid = req.auth?.sub ?? null;
+  const userEmail = req.auth?.email ?? null;
+  const startedAt = Date.now();
 
   // Resolve (or create) the conversation this message belongs to. The
   // conversation id doubles as the memory session key, so follow-ups resolve
@@ -63,6 +66,11 @@ askRouter.post('/ask', async (req, res) => {
     }
   }
 
+  // Immutable audit record for every question, whatever the outcome.
+  const audit = (fields: Parameters<typeof appendAudit>[1]): void => {
+    void appendAudit(appPool, fields).catch((err) => logger.warn({ err }, 'audit write failed'));
+  };
+
   try {
     const result = await runPipeline({
       question,
@@ -77,9 +85,37 @@ askRouter.post('/ask', async (req, res) => {
         logger.warn({ err }, 'failed to persist conversation message'),
       );
     }
+    audit({
+      orgId,
+      userId: uid,
+      userEmail,
+      conversationId: convId ?? null,
+      sourceId: result.sourceId || null,
+      sourceName: result.sourceName || null,
+      engine: result.engine || null,
+      question,
+      generatedQuery: result.kind === 'chat' ? null : result.sql,
+      decision: result.kind === 'chat' ? 'chat' : 'answered',
+      rowCount: result.kind === 'chat' ? null : result.rowCount,
+      costUsd: result.usage?.estimatedCostUsd ?? null,
+      latencyMs: Date.now() - startedAt,
+    });
   } catch (err) {
     // The pipeline already emitted a structured `error` event to the client.
     logger.error({ err }, 'ask request failed');
+    // A validation/cost-gate rejection is a BLOCKED decision (a governance
+    // signal); anything else is an error. Either way, it's audited.
+    const blocked = err instanceof PipelineError && err.stage === 'validation';
+    audit({
+      orgId,
+      userId: uid,
+      userEmail,
+      conversationId: convId ?? null,
+      question,
+      decision: blocked ? 'blocked' : 'error',
+      detail: err instanceof Error ? err.message : 'Unknown error',
+      latencyMs: Date.now() - startedAt,
+    });
   } finally {
     if (!clientGone) res.end();
   }

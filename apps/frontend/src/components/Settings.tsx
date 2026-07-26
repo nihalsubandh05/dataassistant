@@ -1,4 +1,12 @@
-import type { Connector, DataSource, Member, SchemaDetailResponse, User, UserRole } from '@ttsr/shared';
+import type {
+  AuditEntry,
+  Connector,
+  DataSource,
+  Member,
+  SchemaDetailResponse,
+  User,
+  UserRole,
+} from '@ttsr/shared';
 import { useEffect, useMemo, useState } from 'react';
 import type { UploadPreview } from '../api.js';
 import {
@@ -7,6 +15,7 @@ import {
   fetchSources,
   getSourceSchema,
   inviteMember,
+  listAudit,
   listConnectors,
   listMembers,
   previewUpload,
@@ -23,10 +32,15 @@ interface Props {
   onSourcesChanged: () => void;
 }
 
-type Tab = 'sources' | 'members';
+type Tab = 'sources' | 'members' | 'audit';
 
 export function Settings({ user, onClose, onSourcesChanged }: Props) {
   const [tab, setTab] = useState<Tab>('sources');
+  const tabs: Array<{ id: Tab; label: string }> = [
+    { id: 'sources', label: 'Data sources' },
+    { id: 'members', label: 'Members' },
+    { id: 'audit', label: 'Audit log' },
+  ];
 
   return (
     <div className="settings-page">
@@ -39,30 +53,103 @@ export function Settings({ user, onClose, onSourcesChanged }: Props) {
 
       <div className="settings-page__inner">
         <nav className="settings__tabs">
-          <button
-            type="button"
-            className={tab === 'sources' ? 'is-active' : ''}
-            onClick={() => setTab('sources')}
-          >
-            Data sources
-          </button>
-          <button
-            type="button"
-            className={tab === 'members' ? 'is-active' : ''}
-            onClick={() => setTab('members')}
-          >
-            Members
-          </button>
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className={tab === t.id ? 'is-active' : ''}
+              onClick={() => setTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
         </nav>
 
         <div className="settings__body">
-          {tab === 'sources' ? (
-            <SourcesPanel onSourcesChanged={onSourcesChanged} />
-          ) : (
-            <MembersPanel user={user} />
-          )}
+          {tab === 'sources' && <SourcesPanel onSourcesChanged={onSourcesChanged} />}
+          {tab === 'members' && <MembersPanel user={user} />}
+          {tab === 'audit' && <AuditPanel />}
         </div>
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------- audit
+
+const DECISION_LABELS: Record<AuditEntry['decision'], string> = {
+  answered: 'answered',
+  chat: 'chat',
+  blocked: 'blocked',
+  error: 'error',
+};
+
+function AuditPanel() {
+  const [entries, setEntries] = useState<AuditEntry[]>([]);
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState<string | null>(null);
+
+  useEffect(() => {
+    listAudit()
+      .then(setEntries)
+      .catch((e) => setError((e as Error).message));
+  }, []);
+
+  return (
+    <div className="settings-section">
+      <div className="settings-section__head">
+        <div>
+          <h3>Audit log</h3>
+          <p className="muted">
+            Every question, the exact query it produced, and the decision — an immutable record.
+            Read-only: the assistant can never modify your data.
+          </p>
+        </div>
+      </div>
+
+      {error && <div className="settings-error">{error}</div>}
+
+      {entries.length === 0 ? (
+        <div className="settings-empty">No activity yet.</div>
+      ) : (
+        <div className="audit-table">
+          {entries.map((e) => (
+            <div key={e.id} className={`audit-row audit-row--${e.decision}`}>
+              <button
+                type="button"
+                className="audit-row__main"
+                onClick={() => setOpen(open === e.id ? null : e.id)}
+              >
+                <span className={`audit-badge audit-badge--${e.decision}`}>
+                  {DECISION_LABELS[e.decision]}
+                </span>
+                <span className="audit-row__q" title={e.question}>
+                  {e.question}
+                </span>
+                <span className="audit-row__meta muted">
+                  {e.userEmail ?? 'unknown'}
+                  {e.sourceName ? ` · ${e.sourceName}` : ''}
+                  {e.rowCount != null ? ` · ${e.rowCount} rows` : ''}
+                  {e.latencyMs != null ? ` · ${(e.latencyMs / 1000).toFixed(1)}s` : ''}
+                  {' · '}
+                  {new Date(e.createdAt).toLocaleString()}
+                </span>
+              </button>
+              {open === e.id && (
+                <div className="audit-row__detail">
+                  {e.generatedQuery && (
+                    <pre>
+                      <code>{e.generatedQuery}</code>
+                    </pre>
+                  )}
+                  {e.detail && <div className="audit-row__reason">{e.detail}</div>}
+                  {e.costUsd != null && <div className="muted">cost ≈ ${e.costUsd.toFixed(4)}</div>}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
