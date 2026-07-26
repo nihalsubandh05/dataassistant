@@ -69,6 +69,10 @@ export function App() {
   const [input, setInput] = useState('');
   const isDev = detectDevMode();
   const messagesRef = useRef<HTMLDivElement>(null);
+  const messagesInnerRef = useRef<HTMLDivElement>(null);
+  // Whether to keep the view pinned to the bottom. True unless the user has
+  // scrolled up to read; a new question re-pins.
+  const stickToBottom = useRef(true);
 
   const refreshConversations = useCallback(() => {
     listConversations()
@@ -159,10 +163,32 @@ export function App() {
     }
   }, [conversationId, routeConvId]);
 
+  // Track whether the user is near the bottom (so we don't yank them up while
+  // they're reading scrollback).
   useEffect(() => {
     const el = messagesRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  }, [turns]);
+    if (!el) return;
+    const onScroll = () => {
+      stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // Keep the view pinned to the bottom as content grows — streaming tokens,
+  // tables, and charts that render a few frames late — via a ResizeObserver on
+  // the message list. This is what actually keeps the latest answer in view.
+  useEffect(() => {
+    const el = messagesRef.current;
+    const inner = messagesInnerRef.current;
+    if (!el || !inner) return;
+    const pin = () => {
+      if (stickToBottom.current) el.scrollTop = el.scrollHeight;
+    };
+    const ro = new ResizeObserver(pin);
+    ro.observe(inner);
+    return () => ro.disconnect();
+  }, []);
 
   const onLoggedIn = (u: User) => {
     setUser(u);
@@ -186,6 +212,7 @@ export function App() {
     const question = raw.trim();
     if (!question || isStreaming) return;
     setInput('');
+    stickToBottom.current = true; // a new question always jumps to the bottom
     void ask(question);
   };
 
@@ -237,18 +264,20 @@ export function App() {
 
       <main className="main">
         <div className={`messages${turns.length === 0 ? ' messages--empty' : ''}`} ref={messagesRef}>
-          {turns.length === 0 ? (
-            <EmptyState sources={sources} onExample={submit} />
-          ) : (
-            turns.map((t) => (
-              <TurnCard
-                key={t.id}
-                turn={t}
-                isDev={isDev}
-                canMarkCorrect={user?.role === 'owner' || user?.role === 'admin'}
-              />
-            ))
-          )}
+          <div className="messages__inner" ref={messagesInnerRef}>
+            {turns.length === 0 ? (
+              <EmptyState sources={sources} onExample={submit} />
+            ) : (
+              turns.map((t) => (
+                <TurnCard
+                  key={t.id}
+                  turn={t}
+                  isDev={isDev}
+                  canMarkCorrect={user?.role === 'owner' || user?.role === 'admin'}
+                />
+              ))
+            )}
+          </div>
         </div>
 
         <form
