@@ -379,12 +379,15 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       if (!embedding) throw new PipelineError('Failed to embed the question.', 'routing');
 
       const allSources = orgSources;
-      // For a follow-up (rewritten from conversation context), stay within the
-      // source(s) the conversation is already using — a "give me more details
-      // about this" should not jump to an unrelated source where the entity
-      // doesn't exist.
+      // For a follow-up, stay within the source(s) the conversation is already
+      // using — "show that as a pie chart" / "more details about this" must not
+      // jump to an unrelated source. A follow-up is either flagged by the
+      // condenser (rewrote using history) OR signalled by a demonstrative
+      // referring to a prior result ("that", "those", "it", …).
+      const ANAPHORA = /\b(that|those|these|it|them|the same|the (previous|above|earlier|last one|first one))\b/i;
+      const isFollowUp = condensed.rewritten || (history.length > 0 && ANAPHORA.test(question));
       let planSources = allSources;
-      if (condensed.rewritten && !forcedSourceId) {
+      if (isFollowUp && !forcedSourceId) {
         const recentIds = new Set(
           history.flatMap((h) => (h.sourceId ? h.sourceId.split('+') : [])).filter(Boolean),
         );
@@ -583,6 +586,11 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       const src = allSources.find((s) => s.id === forced);
       if (!src) throw new PipelineError(`Unknown data source: "${forced}"`, 'routing');
       return { steps: [{ sourceId: src.id, subQuestion: q, outputColumns: ['*'] }] };
+    }
+    // Only one candidate (e.g. a follow-up narrowed to the conversation's source):
+    // use it directly rather than re-routing, which could leak to another source.
+    if (allSources.length === 1) {
+      return { steps: [{ sourceId: allSources[0]!.id, subQuestion: q, outputColumns: ['*'] }] };
     }
     const described = allSources.filter((s) => s.description);
     if (described.length >= 1) {
