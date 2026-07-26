@@ -56,8 +56,8 @@ export async function classifyMessage(
 {"intent":"data"|"chat","presentation":"table"|"text"|"chart","chartType":"bar"|"line"|"area"|"pie"|"auto","download":"none"|"csv"|"excel"}
 
 intent:
-- "data" — answering requires querying the connected data sources below (facts, numbers, records, lookups).
-- "chat" — conversational: greetings, thanks, small talk, "what can you do", help, or anything not answerable from the data.
+- "data" — answering requires querying the connected data sources below (facts, numbers, records, lookups NOT already shown).
+- "chat" — conversational: greetings, thanks, small talk, "what can you do", help; OR a question that explains, justifies, or reasons about the result JUST given ("why is X higher than Y", "how is X ranked 4th", "explain that", "what does this mean") — that is answered from the previous answer's data, not a new query.
 
 presentation (only used when intent is "data"):
 - "chart" — the user asks for a chart / graph / plot / visualization / "visualize" / "show me a … chart", OR a visual is clearly the best way to answer a comparison/trend/breakdown they asked to "show".
