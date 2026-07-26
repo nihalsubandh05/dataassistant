@@ -6,6 +6,7 @@ import {
   listDataSources,
   updateDataSource,
   upsertDataSource,
+  type AccessScope,
   type DataSourceRow,
 } from '@ttsr/db';
 import {
@@ -51,6 +52,7 @@ function toApiSource(row: DataSourceRow, indexedChunks: number) {
     engine: row.engine,
     instructions: row.instructions,
     connectionSummary: maskConnectionUrl(row.connectionUrl),
+    accessScope: row.accessScope,
     indexedChunks,
     lastIndexedAt: row.lastIndexedAt ? row.lastIndexedAt.toISOString() : null,
   };
@@ -77,6 +79,7 @@ sourcesRouter.post('/sources/test', requireAdmin, async (req, res, next) => {
       currency: parsed.data.currency ?? '$',
       description: null,
       instructions: null,
+      accessScope: null,
       connectionUrl: connectionUrlFor(plugin.id, parsed.data.config),
       lastIndexedAt: null,
     };
@@ -248,10 +251,16 @@ sourcesRouter.patch('/sources/:id', requireAdmin, async (req, res, next) => {
       return;
     }
     const id = req.params.id ?? '';
-    const fields: { name?: string; currency?: string; instructions?: string | null } = {};
+    const fields: {
+      name?: string;
+      currency?: string;
+      instructions?: string | null;
+      accessScope?: AccessScope | null;
+    } = {};
     if (parsed.data.name !== undefined) fields.name = parsed.data.name;
     if (parsed.data.currency !== undefined) fields.currency = parsed.data.currency;
     if (parsed.data.instructions !== undefined) fields.instructions = parsed.data.instructions.trim() || null;
+    if (parsed.data.accessScope !== undefined) fields.accessScope = parsed.data.accessScope as AccessScope | null;
     const updated = await updateDataSource(appPool, id, await activeOrgId(req), fields);
     if (!updated) {
       res.status(404).json({ error: 'Data source not found' });

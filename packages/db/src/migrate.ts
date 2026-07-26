@@ -208,6 +208,12 @@ export async function runMigrations(
         );
         CREATE INDEX IF NOT EXISTS audit_log_org_idx ON audit_log (org_id, created_at DESC);`,
     },
+    {
+      // Governed access scope per source: which tables/columns non-admin members
+      // may query. Enforced at the SQL-validation layer, before execution.
+      id: '015_data_sources_access_scope',
+      sql: `ALTER TABLE data_sources ADD COLUMN IF NOT EXISTS access_scope JSONB;`,
+    },
   ];
 
   const client = await pool.connect();

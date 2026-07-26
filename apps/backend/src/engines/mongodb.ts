@@ -8,6 +8,31 @@ import type { Engine, EngineEntity, EngineExecResult, EngineValidation } from '.
 
 const SAMPLE_SIZE = 120;
 
+/** Find any restricted field referenced in a pipeline — as an object key (field
+ *  name, skipping $operators) or a "$field" reference. Fails closed. */
+function findDeniedField(node: unknown, denied: Set<string>): string | null {
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const hit = findDeniedField(item, denied);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (node && typeof node === 'object') {
+    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+      if (!key.startsWith('$') && denied.has(key.split('.')[0]!.toLowerCase())) return key;
+      const hit = findDeniedField(value, denied);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (typeof node === 'string' && node.startsWith('$')) {
+    const field = node.slice(1).split('.')[0]!.toLowerCase();
+    if (denied.has(field)) return field;
+  }
+  return null;
+}
+
 interface MongoFieldInfo {
   path: string;
   types: string[];
@@ -203,9 +228,20 @@ export class MongoEngine implements Engine {
     ];
   }
 
-  validate(rawQuery: string, allowlist: Set<string>, maxRows: number): EngineValidation {
+  validate(
+    rawQuery: string,
+    allowlist: Set<string>,
+    maxRows: number,
+    deniedColumns?: Set<string>,
+  ): EngineValidation {
     const v = validateMongoPipeline(rawQuery, allowlist, maxRows);
     if (!v.ok) return { ok: false, reason: v.reason };
+    // Governed scope: reject any restricted field referenced anywhere in the
+    // pipeline (name-based, fails closed — mirrors the SQL denied-column check).
+    if (deniedColumns && deniedColumns.size > 0) {
+      const hit = findDeniedField(v.pipeline, deniedColumns);
+      if (hit) return { ok: false, reason: `Access to field "${hit}" is restricted for your role.`, code: 'scope' };
+    }
     const spec = { collection: v.collection, pipeline: v.pipeline };
     return {
       ok: true,

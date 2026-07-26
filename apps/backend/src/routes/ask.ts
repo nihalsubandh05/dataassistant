@@ -76,6 +76,8 @@ askRouter.post('/ask', async (req, res) => {
       question,
       emit,
       orgId,
+      // Non-admin members are subject to each source's governed access scope.
+      restricted: req.auth?.role === 'member',
       ...(sourceId ? { forcedSourceId: sourceId } : {}),
       ...(convId ? { sessionId: convId } : {}),
     });

@@ -42,7 +42,7 @@ export type EngineValidation =
       referenced: string[];
       cappedApplied: boolean;
     }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; code?: 'scope' };
 
 export interface Engine {
   readonly kind: EngineKind;
@@ -69,8 +69,14 @@ export interface Engine {
     maxRows: number,
   ): ChatMessage[];
 
-  /** Hard security gate (read-only, allowlisted, row-capped). */
-  validate(rawQuery: string, allowlist: Set<string>, maxRows: number): EngineValidation;
+  /** Hard security gate (read-only, allowlisted, row-capped). `deniedColumns`
+   *  (governed access scope for non-admin members) rejects restricted columns. */
+  validate(
+    rawQuery: string,
+    allowlist: Set<string>,
+    maxRows: number,
+    deniedColumns?: Set<string>,
+  ): EngineValidation;
 
   /**
    * Estimate a validated query's cost WITHOUT running it (e.g. Postgres EXPLAIN).

@@ -26,7 +26,7 @@ export type ValidationResult =
       /** True if we wrapped the query to apply the LIMIT cap. */
       cappedApplied: boolean;
     }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; code?: 'scope' };
 
 /** Statement/DDL node types that must never appear anywhere in the tree. */
 const FORBIDDEN_NODE_TYPES = new Set<string>([
@@ -110,6 +110,8 @@ interface WalkResult {
   forbidden: string[];
   tables: Array<{ schema?: string; name: string }>;
   functions: string[];
+  /** Every column identifier referenced anywhere (for denied-column checks). */
+  columnRefs: string[];
   cteNames: Set<string>;
 }
 
@@ -139,6 +141,11 @@ function walk(node: unknown, acc: WalkResult): void {
           });
         }
       }
+    }
+
+    if (type === 'ref') {
+      const name = obj.name;
+      if (typeof name === 'string' && name !== '*') acc.columnRefs.push(name.toLowerCase());
     }
 
     if (type === 'call') {
@@ -198,6 +205,7 @@ export function validateSql(
   rawSql: string,
   allowlist: Set<string>,
   maxRowLimit: number,
+  deniedColumns?: Set<string>,
 ): ValidationResult {
   const sql = cleanSql(rawSql);
   if (!sql) return { ok: false, reason: 'Empty SQL.' };
@@ -218,7 +226,7 @@ export function validateSql(
     return { ok: false, reason: `Only read-only SELECT queries are allowed (got "${stmt.type}").` };
   }
 
-  const acc: WalkResult = { forbidden: [], tables: [], functions: [], cteNames: new Set() };
+  const acc: WalkResult = { forbidden: [], tables: [], functions: [], columnRefs: [], cteNames: new Set() };
   walk(stmt, acc);
 
   if (acc.forbidden.length > 0) {
@@ -241,6 +249,15 @@ export function validateSql(
       ok: false,
       reason: 'SELECT * is not allowed — list the specific columns needed instead of returning whole rows.',
     };
+  }
+
+  // Governed access scope: reject any reference to a restricted column. Combined
+  // with the SELECT * ban (columns must be named), this fails closed.
+  if (deniedColumns && deniedColumns.size > 0) {
+    const hit = acc.columnRefs.find((c) => deniedColumns.has(c));
+    if (hit) {
+      return { ok: false, reason: `Access to column "${hit}" is restricted for your role.`, code: 'scope' };
+    }
   }
 
   // Allowlist check: every real table reference must be a known table.

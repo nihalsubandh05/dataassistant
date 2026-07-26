@@ -28,6 +28,7 @@ const source: DataSourceRow = {
   currency: '$',
   description: null,
   instructions: null,
+  accessScope: null,
   connectionUrl: `sqlite:${path}`,
   lastIndexedAt: null,
 };
