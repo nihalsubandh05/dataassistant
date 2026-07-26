@@ -139,10 +139,30 @@ export class MongoEngine implements Engine {
       const fields = inferFields(docs);
       const metadata: MongoCollectionMeta = { fields, approxCount };
       const fieldLines = fields.map((f) => `  - ${f.path}: ${f.types.join('|') || 'unknown'}`).join('\n');
+      // A few example string values (from the docs already sampled) so the
+      // router knows which collection actually CONTAINS an entity.
+      let hintLine = '';
+      if (config.pipeline.valueSampling) {
+        const hints: string[] = [];
+        for (const f of fields) {
+          if (hints.length >= 4 || f.path === '_id' || f.path.includes('.') || !f.types.includes('string')) {
+            continue;
+          }
+          const seen = new Set<string>();
+          for (const d of docs) {
+            const v = d[f.path];
+            if (typeof v === 'string' && v.trim() && v.length <= 40) seen.add(v.trim());
+            if (seen.size >= 5) break;
+          }
+          if (seen.size > 0) hints.push(`${f.path}: [${[...seen].join(', ')}]`);
+        }
+        if (hints.length > 0) hintLine = `\nExample values — ${hints.join('; ')}`;
+      }
       entities.push({
         name,
         metadata: metadata as unknown as Record<string, unknown>,
-        describeInput: `MongoDB collection "${name}" (~${approxCount} documents)\nFields (name: type):\n${fieldLines}`,
+        describeInput: `MongoDB collection "${name}" (~${approxCount} documents)\nFields (name: type):\n${fieldLines}${hintLine}`,
+        ...(hintLine ? { valueHints: hintLine.trim() } : {}),
       });
     }
     return entities;
