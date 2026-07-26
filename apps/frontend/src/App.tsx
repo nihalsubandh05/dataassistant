@@ -78,8 +78,10 @@ export function App() {
 
   const { turns, ask, isStreaming, conversationId, newChat, loadConversation } =
     useAsk(refreshConversations);
+  const convRef = useRef(conversationId);
+  convRef.current = conversationId;
 
-  // --- routing (no router lib — path-based pages: /settings, /accept-invite) ---
+  // --- routing (no router lib — path-based pages: /c/:id, /settings, /accept-invite) ---
   const [path, setPath] = useState(window.location.pathname);
   const inviteToken = new URLSearchParams(window.location.search).get('token') ?? '';
   const navigate = (to: string) => {
@@ -91,6 +93,8 @@ export function App() {
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
+  /** The conversation id the URL points at (/c/:id), or null. */
+  const routeConvId = path.startsWith('/c/') ? decodeURIComponent(path.slice(3)) : null;
 
   // --- auth ---
   const [user, setUser] = useState<User | null>(null);
@@ -129,6 +133,32 @@ export function App() {
     refreshConversations();
   }, [authed, refreshConversations]);
 
+  // URL → state: load the conversation the URL points at (deep link / reload /
+  // back-forward). Root path with a chat still open clears to a new chat.
+  useEffect(() => {
+    if (!authed) return;
+    if (routeConvId && routeConvId !== convRef.current) {
+      getConversation(routeConvId)
+        .then((c) => loadConversation(c.id, c.messages))
+        .catch(() => {
+          window.history.replaceState({}, '', '/');
+          setPath('/');
+        });
+    } else if (!routeConvId && convRef.current && path === '/') {
+      newChat();
+    }
+  }, [routeConvId, authed, path, loadConversation, newChat]);
+
+  // state → URL: when a new conversation is created (first message of a new
+  // chat), reflect it in the URL so a reload restores it. replaceState keeps
+  // history clean (the empty "/" becomes "/c/:id").
+  useEffect(() => {
+    if (conversationId && routeConvId !== conversationId) {
+      window.history.replaceState({}, '', `/c/${conversationId}`);
+      setPath(`/c/${conversationId}`);
+    }
+  }, [conversationId, routeConvId]);
+
   useEffect(() => {
     const el = messagesRef.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
@@ -159,15 +189,16 @@ export function App() {
     void ask(question);
   };
 
-  const openConversation = (id: string) => {
-    getConversation(id)
-      .then((c) => loadConversation(c.id, c.messages))
-      .catch(() => {});
+  // Navigating is enough — the URL→state effect loads the conversation.
+  const openConversation = (id: string) => navigate(`/c/${id}`);
+  const startNewChat = () => {
+    newChat();
+    navigate('/');
   };
 
   const removeConversation = async (id: string) => {
     await deleteConversation(id).catch(() => {});
-    if (id === conversationId) newChat();
+    if (id === conversationId) startNewChat();
     refreshConversations();
   };
 
@@ -197,7 +228,7 @@ export function App() {
         currentConversationId={conversationId}
         user={user}
         isDev={isDev}
-        onNewChat={newChat}
+        onNewChat={startNewChat}
         onSelectConversation={openConversation}
         onDeleteConversation={removeConversation}
         onLogout={handleLogout}
