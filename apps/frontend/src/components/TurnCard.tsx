@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { downloadCsv } from '../csv.js';
 import { formatCost, formatMs } from '../format.js';
 import type { Turn } from '../types.js';
 import { PipelineStatus } from './PipelineStatus.js';
@@ -101,8 +102,23 @@ export function TurnCard({ turn, isDev }: { turn: Turn; isDev: boolean }) {
           </>
         )}
 
-        {/* The generated query is hidden from end users; developers can reveal it. */}
-        {!isChat && isDev && turn.sql && <SqlDisclosure sql={turn.sql} />}
+        {/* Export the result — internal users live in spreadsheets. */}
+        {!isChat && hasData && (
+          <div className="result-actions">
+            <button
+              type="button"
+              className="viz-button"
+              onClick={() => downloadCsv(turn.sourceName || 'result', turn.columns!, turn.rows!)}
+            >
+              ⬇ Export CSV
+            </button>
+          </div>
+        )}
+
+        {/* Provenance: the exact query is available to everyone as a trust signal. */}
+        {!isChat && turn.sql && turn.status !== 'error' && (
+          <SqlDisclosure sql={turn.sql} label="How was this answered?" />
+        )}
 
         {!isChat && (turn.result || turn.sourceName) && turn.status !== 'error' && (
           <MetaFooter turn={turn} isDev={isDev} />

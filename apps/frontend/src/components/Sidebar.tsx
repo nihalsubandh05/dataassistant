@@ -1,47 +1,25 @@
-import type { DataSource, User } from '@ttsr/shared';
-import type { Turn } from '../types.js';
-
-export const EXAMPLE_QUESTIONS = [
-  'Top 5 products by revenue in the last 90 days',
-  'Which regions have the most customers?',
-  'Show monthly revenue trend over the last 12 months',
-  'Which brands have the highest average rating?',
-  'Top 10 most reviewed products',
-  'Average discount by product category',
-];
-
-const ENGINE_LABELS: Record<string, string> = {
-  postgres: 'Postgres',
-  'postgres-compatible': 'Postgres',
-  mongodb: 'MongoDB',
-  sqlite: 'SQLite',
-  mysql: 'MySQL',
-};
-
-function engineLabel(engine: string): string {
-  return ENGINE_LABELS[engine] ?? engine;
-}
+import type { ConversationSummary, User } from '@ttsr/shared';
 
 interface Props {
-  sources: DataSource[];
-  turns: Turn[];
-  disabled: boolean;
-  isDev: boolean;
+  conversations: ConversationSummary[];
+  currentConversationId: string | null;
   user: User | null;
-  onExample: (q: string) => void;
-  onSelectTurn: (id: string) => void;
+  isDev: boolean;
+  onNewChat: () => void;
+  onSelectConversation: (id: string) => void;
+  onDeleteConversation: (id: string) => void;
   onLogout: () => void;
   onOpenSettings: () => void;
 }
 
 export function Sidebar({
-  sources,
-  turns,
-  disabled,
-  isDev,
+  conversations,
+  currentConversationId,
   user,
-  onExample,
-  onSelectTurn,
+  isDev,
+  onNewChat,
+  onSelectConversation,
+  onDeleteConversation,
   onLogout,
   onOpenSettings,
 }: Props) {
@@ -53,59 +31,47 @@ export function Sidebar({
         </div>
         <div>
           <h1>Data Assistant</h1>
-          <p>Text-to-SQL · RAG</p>
+          <p>Ask your company data</p>
         </div>
       </div>
 
-      {sources.length > 0 && (
-        <div className="panel">
-          <h2>Data sources</h2>
-          <div className="sources">
-            {sources.map((s) => (
-              <div key={s.id} className="source-card">
-                <div className="source-card__row">
-                  <span className={`dot ${s.indexedChunks > 0 ? 'dot--ok' : 'dot--warn'}`} />
-                  <span>{s.name}</span>
-                  <span className="engine-pill">{engineLabel(s.engine)}</span>
-                </div>
-                <div className="source-card__meta">
-                  {s.indexedChunks > 0
-                    ? `${s.indexedChunks} ${s.engine === 'mongodb' ? 'collections' : 'tables'} indexed`
-                    : 'not indexed yet'}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      <button type="button" className="new-chat" onClick={onNewChat}>
+        <span aria-hidden>＋</span> New chat
+      </button>
 
-      <div className="panel">
-        <h2>Try asking</h2>
-        <ul className="examples">
-          {EXAMPLE_QUESTIONS.map((q) => (
-            <li key={q}>
-              <button type="button" disabled={disabled} onClick={() => onExample(q)}>
-                {q}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      {turns.length > 0 && (
-        <div className="panel panel--history">
-          <h2>History</h2>
-          <ul className="history">
-            {turns.map((t) => (
-              <li key={t.id}>
-                <button type="button" onClick={() => onSelectTurn(t.id)} title={t.question}>
-                  {t.question}
+      <div className="panel panel--history">
+        <h2>Chats</h2>
+        {conversations.length === 0 ? (
+          <p className="sidebar__empty">Your conversations will appear here.</p>
+        ) : (
+          <ul className="conversations">
+            {conversations.map((c) => (
+              <li
+                key={c.id}
+                className={`conversation ${c.id === currentConversationId ? 'is-active' : ''}`}
+              >
+                <button
+                  type="button"
+                  className="conversation__open"
+                  onClick={() => onSelectConversation(c.id)}
+                  title={c.title}
+                >
+                  {c.title}
+                </button>
+                <button
+                  type="button"
+                  className="conversation__del"
+                  aria-label="Delete chat"
+                  title="Delete chat"
+                  onClick={() => onDeleteConversation(c.id)}
+                >
+                  ✕
                 </button>
               </li>
             ))}
           </ul>
-        </div>
-      )}
+        )}
+      </div>
 
       <div className="sidebar__account">
         {user && (
@@ -126,7 +92,7 @@ export function Sidebar({
             </div>
           </div>
         )}
-        <div className="sidebar__footer">Data Assistant{isDev ? ' · dev mode' : ''}</div>
+        <div className="sidebar__footer">Read-only · your data is never modified{isDev ? ' · dev' : ''}</div>
       </div>
     </aside>
   );

@@ -94,8 +94,40 @@ export const AskRequestSchema = z.object({
   question: z.string().min(3, 'Question is too short').max(1000, 'Question is too long'),
   /** Optional: force a specific data source. If omitted, the router picks one. */
   sourceId: z.string().optional(),
+  /** Conversation to append to. Omit to start a new one (the server creates it). */
+  conversationId: z.string().uuid().optional(),
 });
 export type AskRequest = z.infer<typeof AskRequestSchema>;
+
+// ---------------------------------------------------------------------------
+//  Conversations (persistent chat history)
+// ---------------------------------------------------------------------------
+
+export const ConversationSummarySchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  updatedAt: z.string(),
+});
+export type ConversationSummary = z.infer<typeof ConversationSummarySchema>;
+
+export const ConversationsResponseSchema = z.object({
+  conversations: z.array(ConversationSummarySchema),
+});
+export type ConversationsResponse = z.infer<typeof ConversationsResponseSchema>;
+
+export const ConversationMessageSchema = z.object({
+  question: z.string(),
+  /** The stored answer. Null only for a legacy/partial row. */
+  result: QueryResultSchema.nullable(),
+});
+export type ConversationMessage = z.infer<typeof ConversationMessageSchema>;
+
+export const ConversationDetailSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  messages: z.array(ConversationMessageSchema),
+});
+export type ConversationDetail = z.infer<typeof ConversationDetailSchema>;
 
 /** POST /api/sources/:id/reindex — re-introspect + re-embed a source's schema. */
 export const ReindexParamsSchema = z.object({
@@ -220,6 +252,14 @@ export type UpdateSourceRequest = z.infer<typeof UpdateSourceRequestSchema>;
 //  Discriminated union on `type`; the client switches on it.
 // ---------------------------------------------------------------------------
 
+/** Emitted first: the conversation this message belongs to (created if new), so
+ *  the client can adopt the id and refresh its history list. */
+export const ConversationEventSchema = z.object({
+  type: z.literal('conversation'),
+  conversationId: z.string(),
+  title: z.string(),
+});
+
 /** Emitted once, early: how this message is being answered. Lets the UI adapt
  *  before any rows arrive (chat answer vs data table vs prose explanation). */
 export const ModeEventSchema = z.object({
@@ -283,6 +323,7 @@ export const ErrorEventSchema = z.object({
 });
 
 export const StreamEventSchema = z.discriminatedUnion('type', [
+  ConversationEventSchema,
   ModeEventSchema,
   StageEventSchema,
   SqlEventSchema,

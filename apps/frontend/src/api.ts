@@ -1,5 +1,7 @@
 import type {
   Connector,
+  ConversationDetail,
+  ConversationSummary,
   CreateSourceRequest,
   DataSource,
   ListSourcesResponse,
@@ -143,6 +145,25 @@ export async function deleteSource(id: string): Promise<void> {
   if (!res.ok) throw new Error(`Failed to remove source (${res.status})`);
 }
 
+// ------------------------------------------------------------- conversations
+export async function listConversations(): Promise<ConversationSummary[]> {
+  const res = await fetch(`${API_BASE}/api/conversations`, withCreds);
+  if (!res.ok) throw new Error(`Failed to load chats (${res.status})`);
+  return ((await res.json()) as { conversations: ConversationSummary[] }).conversations;
+}
+export async function getConversation(id: string): Promise<ConversationDetail> {
+  const res = await fetch(`${API_BASE}/api/conversations/${encodeURIComponent(id)}`, withCreds);
+  if (!res.ok) throw new Error(`Failed to load chat (${res.status})`);
+  return (await res.json()) as ConversationDetail;
+}
+export async function deleteConversation(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/conversations/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  });
+  if (!res.ok) throw new Error(`Failed to delete chat (${res.status})`);
+}
+
 // -------------------------------------------------------------------- auth
 export interface MeResponse {
   user: User | null;
@@ -181,7 +202,8 @@ export async function fetchSources(): Promise<ListSourcesResponse> {
 
 export interface AskHandlers {
   onEvent: (event: StreamEvent) => void;
-  sessionId?: string;
+  /** Conversation to append to; omit to start a new one (server creates it). */
+  conversationId?: string;
   sourceId?: string;
   signal?: AbortSignal;
 }
@@ -196,13 +218,11 @@ export async function askStream(question: string, handlers: AskHandlers): Promis
     res = await fetch(`${API_BASE}/api/ask`, {
       method: 'POST',
       credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(handlers.sessionId ? { 'x-session-id': handlers.sessionId } : {}),
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         question,
         ...(handlers.sourceId ? { sourceId: handlers.sourceId } : {}),
+        ...(handlers.conversationId ? { conversationId: handlers.conversationId } : {}),
       }),
       ...(handlers.signal ? { signal: handlers.signal } : {}),
     });
