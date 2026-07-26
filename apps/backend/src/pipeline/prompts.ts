@@ -47,6 +47,8 @@ const sqlRules = (maxRowLimit: number) => `Rules you MUST follow:
 - Never use SELECT * — always list the specific columns needed to answer the question (this keeps results bounded and relevant). Aggregates like count(*) are fine.
 - Always include a LIMIT clause with a value <= ${maxRowLimit}. If the user asks for "all" rows, still cap at ${maxRowLimit}.
 - Use CURRENT_DATE / now() for relative dates ("last quarter", "this year"); do not hard-code today's date.
+- Date arithmetic MUST use INTERVAL — never subtract a bare number from a date/timestamp (that errors: "operator does not exist: date - numeric"). Correct: CURRENT_DATE - INTERVAL '7 days', now() - INTERVAL '1 month'.
+- For "this week" vs "last week" (weeks start Monday), use date_trunc('week', ...): this week = column >= date_trunc('week', CURRENT_DATE); last/previous week = column >= date_trunc('week', CURRENT_DATE) - INTERVAL '1 week' AND column < date_trunc('week', CURRENT_DATE). Apply the same date_trunc pattern for day/month/quarter/year buckets.
 - Prefer explicit JOINs using the foreign keys shown. Qualify columns when ambiguous.
 - Write EFFICIENT queries. The schema shows each table's approximate row count and marks primary keys [PK] and foreign keys [FK]. Filter and JOIN on keys and other selective columns; for large tables, avoid full-table scans and never scan a big table to find a few rows if a key/indexed predicate is available.
 - When matching a name/title the user typed, prefer an exact or prefix match (e.g. WHERE name ILIKE 'value%') which can use an index. Use a contains match (ILIKE '%value%') only for small tables or when a prefix won't do — it forces a full scan.
