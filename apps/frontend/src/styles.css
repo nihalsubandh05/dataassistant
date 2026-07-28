@@ -43,6 +43,10 @@ body {
 .app {
   display: grid;
   grid-template-columns: 280px 1fr;
+  /* minmax(0, …) lets the row shrink to the viewport instead of growing to fit
+     the message content — without it a grid item's min-height:auto blows the
+     row out, the composer drops below the fold, and .messages never scrolls. */
+  grid-template-rows: minmax(0, 1fr);
   height: 100%;
 }
 
@@ -414,17 +418,21 @@ body {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0; /* grid item: allow it to shrink so .messages scrolls internally */
   height: 100%;
+  overflow: hidden; /* keep the composer pinned; scrolling happens inside .messages */
 }
 .messages {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 28px clamp(16px, 5vw, 56px);
 }
 
 .messages__inner {
-  display: flex;
-  flex-direction: column;
+  /* plain block: turns stack full-width; grows with content so the
+     ResizeObserver in App.tsx can keep the view pinned to the bottom. */
+  min-height: 100%;
 }
 .messages--empty {
   display: flex;
@@ -432,6 +440,7 @@ body {
   justify-content: center;
 }
 .messages--empty .messages__inner {
+  min-height: 0;
   margin: auto;
 }
 .empty-state {
