@@ -173,7 +173,7 @@ export function App() {
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);
-  }, []);
+  }, [authed]);
 
   // Keep the view pinned to the bottom as content grows — streaming tokens,
   // tables, and charts that render a few frames late — via a ResizeObserver on
@@ -185,10 +185,11 @@ export function App() {
     const pin = () => {
       if (stickToBottom.current) el.scrollTop = el.scrollHeight;
     };
+    pin(); // catch up immediately (e.g. a conversation loaded from its URL)
     const ro = new ResizeObserver(pin);
     ro.observe(inner);
     return () => ro.disconnect();
-  }, []);
+  }, [authed]);
 
   const onLoggedIn = (u: User) => {
     setUser(u);
