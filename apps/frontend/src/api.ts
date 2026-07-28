@@ -93,13 +93,26 @@ export interface UploadPreview {
   columns: number;
   rows: number;
 }
-/** Parse an uploaded file without saving it — returns the tables it detected. */
-export async function previewUpload(file: File): Promise<UploadPreview[]> {
+export interface DocumentPreview {
+  pageCount: number;
+  passages: number;
+  preview: string;
+}
+export interface UploadPreviewResult {
+  tables: UploadPreview[];
+  document: DocumentPreview | null;
+}
+/** Parse an uploaded file without saving it — returns the tables or document it detected. */
+export async function previewUpload(file: File): Promise<UploadPreviewResult> {
   const url = `${API_BASE}/api/sources/upload?dryRun=1&filename=${encodeURIComponent(file.name)}`;
   const res = await fetch(url, { method: 'POST', credentials: 'include', body: file });
-  const data = (await res.json().catch(() => ({}))) as { tables?: UploadPreview[]; error?: string };
+  const data = (await res.json().catch(() => ({}))) as {
+    tables?: UploadPreview[];
+    document?: DocumentPreview;
+    error?: string;
+  };
   if (!res.ok) throw new Error(data.error ?? `Could not read the file (${res.status})`);
-  return data.tables ?? [];
+  return { tables: data.tables ?? [], document: data.document ?? null };
 }
 /** Upload a file, convert it to a queryable source, and index it. */
 export async function uploadSource(

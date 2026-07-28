@@ -19,12 +19,14 @@ import {
 } from '@ttsr/shared';
 import express, { Router } from 'express';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { dropEngine, getConnectorPlugin } from '../engines/index.js';
 import { buildSqliteDatabase } from '../ingest/buildSqlite.js';
 import { parseUploadedFile, UnsupportedFileError } from '../ingest/parseFile.js';
+import { chunkText, extractDocumentText, isDocumentFile } from '../ingest/parseDocument.js';
+import { indexDocument } from '../indexing/indexDocument.js';
 import { indexSource } from '../indexing/indexer.js';
 import { normalizeSchemaMetadata } from '../indexing/schemaMeta.js';
 import { activeOrgId, requireAdmin } from '../middleware/auth.js';
@@ -138,10 +140,12 @@ sourcesRouter.post('/sources', requireAdmin, async (req, res, next) => {
   }
 });
 
-/** Absolute path of the SQLite file backing an uploaded source (if any). */
+/** Absolute path of the file backing an uploaded source (SQLite or document). */
 function uploadedFilePath(source: DataSourceRow): string | null {
-  if (source.engine !== 'sqlite') return null;
-  const p = source.connectionUrl.replace(/^sqlite:(\/\/)?/i, '');
+  let p: string | null = null;
+  if (source.engine === 'sqlite') p = source.connectionUrl.replace(/^sqlite:(\/\/)?/i, '');
+  else if (source.engine === 'documents') p = source.connectionUrl.replace(/^document:/i, '');
+  if (!p) return null;
   const abs = path.resolve(p);
   return abs.startsWith(path.resolve(config.uploads.dir)) ? abs : null;
 }
@@ -167,6 +171,50 @@ sourcesRouter.post(
         res.status(400).json({ ok: false, error: 'No file was uploaded.' });
         return;
       }
+
+      // ---- DOCUMENT path (PDF / Markdown): retrieval over text, not a table ----
+      if (isDocumentFile(filename)) {
+        const { text, pageCount } = await extractDocumentText(filename, buffer);
+        const passages = chunkText(text);
+        if (passages.length === 0) {
+          res.status(400).json({ ok: false, error: 'No readable text found in the document.' });
+          return;
+        }
+        if (dryRun) {
+          res.json({ ok: true, document: { pageCount, passages: passages.length, preview: text.slice(0, 400) } });
+          return;
+        }
+        const orgId = await activeOrgId(req);
+        const id = `docs_${randomUUID().slice(0, 8)}`;
+        const dir = path.join(config.uploads.dir, orgId);
+        mkdirSync(dir, { recursive: true });
+        const ext = filename.toLowerCase().split('.').pop() || 'pdf';
+        const filePath = path.join(dir, `${id}.${ext}`);
+        writeFileSync(filePath, buffer);
+
+        const name = (q.name ?? filename.replace(/\.[^.]+$/, '')).trim() || 'Uploaded document';
+        const instructions = q.instructions?.trim() || null;
+        await upsertDataSource(appPool, {
+          id,
+          name,
+          orgId,
+          engine: 'documents',
+          currency: '$',
+          connectionUrl: `document:${filePath}`,
+          instructions,
+        });
+        const docSource = await getDataSource(appPool, id, orgId);
+        try {
+          const result = await indexDocument(docSource!, buffer, filename);
+          res.status(201).json({ source: toApiSource(docSource!, result.chunks) });
+        } catch (err) {
+          await deleteDataSource(appPool, id, orgId);
+          rmSync(filePath, { force: true });
+          res.status(400).json({ error: `Could not index the document: ${(err as Error).message}` });
+        }
+        return;
+      }
+
       const parsed = await parseUploadedFile(filename, buffer);
       const usable = parsed.tables.filter((t) => t.header.length > 0 && t.rows.length > 0);
       if (usable.length === 0) {
@@ -292,6 +340,11 @@ sourcesRouter.post('/sources/:id/reindex', requireAdmin, async (req, res, next) 
     const { id } = ReindexParamsSchema.parse(req.params);
     const force = req.query.force === '1' || req.query.force === 'true';
     const source = await sources.requireSource(id, await activeOrgId(req));
+    // Documents have no schema to re-introspect — re-index by re-uploading the file.
+    if (source.engine === 'documents') {
+      res.status(400).json({ error: 'Documents are re-indexed by re-uploading the file, not via schema re-index.' });
+      return;
+    }
     const result = await indexSource(source, { force });
     res.json(
       ReindexResponseSchema.parse({

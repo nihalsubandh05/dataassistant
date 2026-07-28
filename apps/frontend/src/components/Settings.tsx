@@ -9,7 +9,7 @@ import type {
   UserRole,
 } from '@ttsr/shared';
 import { useEffect, useMemo, useState } from 'react';
-import type { UploadPreview } from '../api.js';
+import type { UploadPreviewResult } from '../api.js';
 import {
   createSource,
   deleteEval,
@@ -636,7 +636,7 @@ function FileUploadForm({ onCancel, onCreated }: { onCancel: () => void; onCreat
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState('');
   const [instructions, setInstructions] = useState('');
-  const [preview, setPreview] = useState<UploadPreview[] | null>(null);
+  const [preview, setPreview] = useState<UploadPreviewResult | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [busy, setBusy] = useState<'preview' | 'save' | null>(null);
   const [error, setError] = useState('');
@@ -672,7 +672,9 @@ function FileUploadForm({ onCancel, onCreated }: { onCancel: () => void; onCreat
     }
   };
 
-  const totalRows = preview?.reduce((n, t) => n + t.rows, 0) ?? 0;
+  const tables = preview?.tables ?? [];
+  const doc = preview?.document ?? null;
+  const totalRows = tables.reduce((n, t) => n + t.rows, 0);
 
   return (
     <form className="settings-section" onSubmit={save}>
@@ -680,8 +682,9 @@ function FileUploadForm({ onCancel, onCreated }: { onCancel: () => void; onCreat
         <div>
           <h3>Upload a file</h3>
           <p className="muted">
-            Drop any data file — the format is detected automatically. Today: CSV, TSV, Excel (first
-            row = column headers). PDF & Google Sheets are coming.
+            Drop any file — the format is detected automatically. Spreadsheets (CSV, TSV, Excel; first
+            row = column headers) become queryable tables. Documents (PDF, Markdown) are indexed so you
+            can ask questions about their text.
           </p>
         </div>
         <button type="button" className="btn-ghost" onClick={onCancel}>
@@ -704,7 +707,7 @@ function FileUploadForm({ onCancel, onCreated }: { onCancel: () => void; onCreat
       >
         <input
           type="file"
-          accept=".csv,.tsv,.txt,.xlsx"
+          accept=".csv,.tsv,.txt,.xlsx,.pdf,.md,.markdown"
           onChange={(e) => void choose(e.target.files?.[0] ?? null)}
           hidden
         />
@@ -716,17 +719,23 @@ function FileUploadForm({ onCancel, onCreated }: { onCancel: () => void; onCreat
         ) : (
           <div className="dropzone__prompt">
             <strong>Drop a file here</strong>
-            <span className="muted">or click to browse — .csv, .tsv, .xlsx</span>
+            <span className="muted">spreadsheets (.csv, .tsv, .xlsx) or documents (.pdf, .md)</span>
           </div>
         )}
       </label>
 
       {busy === 'preview' && <div className="muted">Reading file…</div>}
-      {preview && preview.length > 0 && (
+      {tables.length > 0 && (
         <div className="test-result is-ok">
-          ✓ Found {preview.length === 1 ? '1 table' : `${preview.length} tables`}, {totalRows.toLocaleString()} rows:
+          ✓ Found {tables.length === 1 ? '1 table' : `${tables.length} tables`}, {totalRows.toLocaleString()} rows:
           {' '}
-          {preview.map((t) => `${t.name} (${t.columns} cols × ${t.rows} rows)`).join(', ')}
+          {tables.map((t) => `${t.name} (${t.columns} cols × ${t.rows} rows)`).join(', ')}
+        </div>
+      )}
+      {doc && (
+        <div className="test-result is-ok">
+          ✓ Document detected — {doc.pageCount > 0 ? `${doc.pageCount} page${doc.pageCount === 1 ? '' : 's'}, ` : ''}
+          {doc.passages} passage{doc.passages === 1 ? '' : 's'} ready to index. You'll be able to ask questions about its text.
         </div>
       )}
 
