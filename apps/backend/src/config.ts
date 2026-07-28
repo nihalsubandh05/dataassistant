@@ -79,6 +79,9 @@ const EnvSchema = z.object({
   // Retrieve this many candidate chunks by vector, then rerank down to TOP_K.
   RETRIEVAL_CANDIDATES: intWithDefault(12),
   RERANK_ENABLED: boolish(true),
+  // The router makes ONE grounded decision (intent + presentation + source) over
+  // the nearest chunks retrieved across ALL sources. This is how many to retrieve.
+  ROUTER_CANDIDATES: intWithDefault(16),
   // Sample a few example values per source at index time to improve routing
   // (which source contains an entity). Set false for stricter data minimization.
   ROUTING_VALUE_SAMPLING: boolish(true),
@@ -162,6 +165,7 @@ function loadConfig() {
       retrievalTopK: env.RETRIEVAL_TOP_K,
       retrievalCandidates: env.RETRIEVAL_CANDIDATES,
       rerankEnabled: env.RERANK_ENABLED,
+      routerCandidates: env.ROUTER_CANDIDATES,
       valueSampling: env.ROUTING_VALUE_SAMPLING,
       cacheEnabled: env.CACHE_ENABLED,
       cacheTtlSeconds: env.CACHE_TTL_SECONDS,

@@ -1,4 +1,4 @@
-import { listDataSources, listSchemaChunks, type DataSourceRow } from '@ttsr/db';
+import { listDataSources, searchDocumentChunks, searchOrgChunks, type DataSourceRow } from '@ttsr/db';
 import { sumUsage, type TokenUsage } from '@ttsr/llm';
 import {
   QueryResultSchema,
@@ -18,18 +18,15 @@ import { appendTurn, getHistory } from '../services/memory.js';
 import { appPool } from '../services/sources.js';
 import { questionHash } from '../util/hash.js';
 import { answerChat } from './chat.js';
-import { classifyMessage } from './classify.js';
+import { planQuery, type ChartTypeChoice } from './decide.js';
 import { suggestChart } from './chart.js';
 import { condenseQuestion } from './condense.js';
-import { combineFederated, type StepResult } from './federate.js';
 import { generateQuery } from './generate.js';
 import { governor, GovernorError } from './governor.js';
 import { narrate } from './narrate.js';
-import { runPlanner, type Plan } from './plan.js';
-import { buildNarrationMessages } from './prompts.js';
+import { buildDocumentAnswerMessages, buildNarrationMessages, buildSynthesisMessages } from './prompts.js';
 import { rerankChunks } from './rerank.js';
 import { retrieveSchema } from './retrieve.js';
-import { routeSource } from './route.js';
 import { sanitizeRowsForNarration } from './sanitize.js';
 import { PipelineError, type Emit } from './types.js';
 
@@ -51,19 +48,6 @@ interface SourceExecResult {
   columns: ColumnMeta[];
   display: string;
   attempts: number;
-}
-
-/** Extract column (Postgres) or field (Mongo) names from stored chunk metadata. */
-function fieldNames(metadata: Record<string, unknown>): string[] {
-  const columns = metadata.columns;
-  if (Array.isArray(columns)) {
-    return columns.map((c) => (c as { name?: string }).name).filter((n): n is string => Boolean(n));
-  }
-  const fields = metadata.fields;
-  if (Array.isArray(fields)) {
-    return fields.map((f) => (f as { path?: string }).path).filter((p): p is string => Boolean(p));
-  }
-  return [];
 }
 
 export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult> {
@@ -101,10 +85,8 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
   }
 
   /**
-   * Run retrieve → generate → validate → execute (with self-correction) for one
-   * source. Used by both the single-source and federated paths. If
-   * `requiredColumns` is set (federation), the sub-query is asked to alias those
-   * exact output columns so the app-side join can find them.
+   * Run retrieve → generate → validate → execute (with self-correction) for the
+   * routed source.
    */
   async function executeForSource(
     source: DataSourceRow,
@@ -273,31 +255,117 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
     throw new PipelineError('Query could not be executed.', 'execution');
   }
 
+  /**
+   * Run ONE plan step against its source and return its result as text, ready to
+   * feed the multi-source synthesiser. Structured sources return rows; document
+   * sources return the relevant passages.
+   */
+  async function runStep(
+    source: DataSourceRow,
+    subQuestion: string,
+  ): Promise<{ source: DataSourceRow; content: string; display: string }> {
+    if (source.engine === 'documents') {
+      const emb = await llm.embed([subQuestion]);
+      usageParts.push(emb.usage);
+      const vec = emb.vectors[0] ?? [];
+      const passages = vec.length
+        ? await searchDocumentChunks(appPool, source.id, vec, config.pipeline.retrievalTopK)
+        : [];
+      const content = passages.length
+        ? passages.map((p, i) => `[Passage ${i + 1}]\n${p.content}`).join('\n\n')
+        : '(no matching passages found)';
+      return { source, content, display: `${passages.length} passages` };
+    }
+    const engine = getEngine(source);
+    const exec = await executeForSource(source, engine, subQuestion, undefined);
+    const { rows: sanitized, truncated } = sanitizeRowsForNarration(exec.rows);
+    const content = exec.rows.length
+      ? `columns: ${exec.columns.map((c) => c.name).join(', ')}\nrows${truncated ? ` (first ${sanitized.length} of ${exec.rows.length})` : ''}: ${JSON.stringify(sanitized)}`
+      : '(no rows returned)';
+    return { source, content, display: exec.display };
+  }
+
   try {
-    // ---- CLASSIFY: is this a data question, and how should we answer it? ----
+    // ---- FRONT: plan the query over the sources -----------------------------
+    // Condense → embed → retrieve across ALL sources → ONE grounded planner call
+    // decides intent, presentation, and which source(s) to draw on (1..N steps).
     const history = await getHistory(opts.sessionId);
     const orgSources = await listDataSources(appPool, opts.orgId);
-    const cls = await classifyMessage(question, history, orgSources);
-    if (cls.usage) {
-      usageParts.push(cls.usage);
-      trace.recordGeneration({
-        name: 'classify',
-        model: llm.chatModel,
-        input: question,
-        output: cls.classification,
-        usage: cls.usage,
-        startTime: cls.startTime,
-        endTime: cls.endTime,
+    let isChat: boolean;
+    let presentation: 'table' | 'text' | 'chart';
+    let download: 'none' | 'csv' | 'excel';
+    let requestedChartType: ChartTypeChoice;
+    let standalone = question;
+    let embedding: number[] = [];
+    let plannedSteps: Array<{ source: DataSourceRow; subQuestion: string }> = [];
+
+    if (orgSources.length === 0) {
+      // Nothing is connected — there's nothing to query, so answer conversationally.
+      isChat = true;
+      presentation = 'text';
+      download = 'none';
+      requestedChartType = 'auto';
+    } else {
+      const decision = await stage('routing', async () => {
+        const condensed = await condenseQuestion(history, question);
+        standalone = condensed.standalone;
+        if (condensed.usage) {
+          usageParts.push(condensed.usage);
+          trace.recordGeneration({ name: 'condense-question', model: llm.chatModel, input: { question }, output: standalone, usage: condensed.usage, startTime: condensed.startTime, endTime: condensed.endTime });
+        }
+        const embStart = new Date();
+        const emb = await llm.embed([standalone]);
+        embedding = emb.vectors[0] ?? [];
+        usageParts.push(emb.usage);
+        trace.recordGeneration({ name: 'embed-question', model: emb.model, input: standalone, output: { dimensions: embedding.length }, usage: emb.usage, startTime: embStart, endTime: new Date() });
+        if (embedding.length === 0) throw new PipelineError('Failed to embed the question.', 'routing');
+        const candidates = await searchOrgChunks(appPool, opts.orgId, embedding, config.pipeline.routerCandidates);
+        const planned = await planQuery(standalone, history, candidates, orgSources);
+        if (planned.usage) {
+          usageParts.push(planned.usage);
+          trace.recordGeneration({ name: 'plan-query', model: llm.chatModel, input: { question: standalone, candidates: candidates.length }, output: planned.plan, usage: planned.usage, startTime: planned.startTime, endTime: planned.endTime });
+        }
+        const steps = planned.plan.steps
+          .map((st) => ({ source: orgSources.find((s) => s.id === st.sourceId), subQuestion: st.subQuestion }))
+          .filter((x): x is { source: DataSourceRow; subQuestion: string } => Boolean(x.source));
+        return {
+          value: { plan: planned.plan, steps },
+          detail: planned.plan.intent === 'chat' ? 'chat' : steps.map((x) => x.source.name).join(' + ') || 'unknown',
+          output: { intent: planned.plan.intent, steps: steps.map((x) => x.source.id) },
+        };
       });
+      const plan = decision.plan;
+      if (forcedSourceId) {
+        // Caller pinned a source (evals, or "ask this source"): honour it as a
+        // single step, but keep the decided presentation/download.
+        const forced = orgSources.find((s) => s.id === forcedSourceId);
+        if (!forced) throw new PipelineError(`Unknown data source: "${forcedSourceId}"`, 'routing');
+        isChat = false;
+        plannedSteps = [{ source: forced, subQuestion: standalone }];
+        presentation = forced.engine === 'documents' ? 'text' : plan.intent === 'data' ? plan.presentation : 'table';
+        download = plan.download;
+        requestedChartType = plan.chartType;
+      } else {
+        isChat = plan.intent === 'chat';
+        presentation = isChat ? 'text' : plan.presentation;
+        download = isChat ? 'none' : plan.download;
+        requestedChartType = plan.chartType;
+        if (!isChat) plannedSteps = decision.steps;
+      }
     }
-    const isChat = cls.classification.intent === 'chat';
-    const presentation = isChat ? 'text' : cls.classification.presentation;
-    const download = isChat ? 'none' : cls.classification.download;
     const chartRequested = presentation === 'chart';
-    const requestedChartType = cls.classification.chartType;
     // Narration is table-style for both table and chart answers (a chart is shown).
     const narrationPresentation = presentation === 'text' ? 'text' : 'table';
+    const multiSource = plannedSteps.length > 1;
     emit({ type: 'mode', kind: isChat ? 'chat' : 'data', presentation, download });
+    if (plannedSteps.length > 0) {
+      emit({
+        type: 'route',
+        sourceId: plannedSteps.map((x) => x.source.id).join('+'),
+        sourceName: plannedSteps.map((x) => x.source.name).join(' + '),
+        engine: multiSource ? 'multi' : plannedSteps[0]!.source.engine,
+      });
+    }
 
     // ---- CHAT: answer conversationally, no SQL ----------------------------
     if (isChat) {
@@ -345,81 +413,12 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       return result;
     }
 
-    // ---- PLAN (condense follow-ups → embed → decide single vs federated) ---
-    const planning = await stage('routing', async () => {
-      const condensed = await condenseQuestion(history, question);
-      const standalone = condensed.standalone;
-      if (condensed.usage) {
-        usageParts.push(condensed.usage);
-        trace.recordGeneration({
-          name: 'condense-question',
-          model: llm.chatModel,
-          input: { question, history: history.map((h) => h.question) },
-          output: standalone,
-          usage: condensed.usage,
-          startTime: condensed.startTime,
-          endTime: condensed.endTime,
-        });
-      }
-
-      const embStart = new Date();
-      const embed = await llm.embed([standalone]);
-      const embEnd = new Date();
-      usageParts.push(embed.usage);
-      trace.recordGeneration({
-        name: 'embed-question',
-        model: embed.model,
-        input: standalone,
-        output: { dimensions: embed.vectors[0]?.length ?? 0 },
-        usage: embed.usage,
-        startTime: embStart,
-        endTime: embEnd,
-      });
-      const embedding = embed.vectors[0];
-      if (!embedding) throw new PipelineError('Failed to embed the question.', 'routing');
-
-      const allSources = orgSources;
-      // For a follow-up, stay within the source(s) the conversation is already
-      // using — "show that as a pie chart" / "more details about this" must not
-      // jump to an unrelated source. A follow-up is either flagged by the
-      // condenser (rewrote using history) OR signalled by a demonstrative
-      // referring to a prior result ("that", "those", "it", …).
-      const ANAPHORA = /\b(that|those|these|it|them|the same|the (previous|above|earlier|last one|first one))\b/i;
-      const isFollowUp = condensed.rewritten || (history.length > 0 && ANAPHORA.test(question));
-      let planSources = allSources;
-      if (isFollowUp && !forcedSourceId) {
-        const recentIds = new Set(
-          history.flatMap((h) => (h.sourceId ? h.sourceId.split('+') : [])).filter(Boolean),
-        );
-        const narrowed = allSources.filter((s) => recentIds.has(s.id));
-        if (narrowed.length > 0) planSources = narrowed;
-      }
-      const plan = await decidePlan(standalone, planSources, forcedSourceId, embedding);
-
-      const stepSources = plan.steps.map((s) => allSources.find((a) => a.id === s.sourceId)!);
-      const federated = plan.steps.length > 1;
-      const engineLabel = federated ? 'federated' : (stepSources[0]?.engine ?? 'postgres');
-      const displayName = federated
-        ? stepSources.map((s) => s.name).join(' + ')
-        : (stepSources[0]?.name ?? 'unknown');
-
-      emit({
-        type: 'route',
-        sourceId: federated ? stepSources.map((s) => s.id).join('+') : stepSources[0]!.id,
-        sourceName: displayName,
-        engine: engineLabel,
-      });
-      return {
-        value: { plan, embedding, stepSources, federated, standalone, rewritten: condensed.rewritten },
-        detail:
-          (condensed.rewritten ? '↻ ' : '') + (federated ? `federated: ${displayName}` : displayName),
-        output: { federated, steps: plan.steps.map((s) => s.sourceId), joinKey: plan.joinKey ?? null, standalone, rewritten: condensed.rewritten },
-      };
-    });
-
-    const { plan, embedding, stepSources, federated, standalone } = planning;
-    const primary = stepSources[0]!;
-    const cacheSourceKey = federated ? '__federated__' : primary.id;
+    // The planner above selected the source(s) for a data question.
+    if (plannedSteps.length === 0) {
+      throw new PipelineError('No data source could be selected for this question.', 'routing');
+    }
+    const primary = plannedSteps[0]!.source;
+    const cacheSourceKey = multiSource ? plannedSteps.map((x) => x.source.id).join('+') : primary.id;
     // Cache + retrieval key on the standalone (resolved) question.
     const cacheKey = questionHash(cacheSourceKey, standalone);
 
@@ -450,37 +449,130 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       }
     }
 
-    // ---- EXECUTE (single or federated) ------------------------------------
-    let rows: Row[];
-    let columns: ColumnMeta[];
-    let displayQuery: string;
+    // ---- MULTI-SOURCE (synthesis over several sources) --------------------
+    if (multiSource) {
+      const outcomes: Array<{ source: DataSourceRow; content: string; display: string }> = [];
+      for (const step of plannedSteps) outcomes.push(await runStep(step.source, step.subQuestion));
 
-    if (!federated) {
-      const engine = getEngine(primary);
-      const exec = await executeForSource(primary, engine, standalone, embedding);
-      rows = exec.rows;
-      columns = exec.columns;
-      displayQuery = exec.display;
-    } else {
-      // Run each step's sub-query, then join + aggregate on the app side.
-      const stepResults: StepResult[] = [];
-      const stepDisplays: Array<{ sourceId: string; query: string }> = [];
-      for (let i = 0; i < plan.steps.length; i++) {
-        const step = plan.steps[i]!;
-        const source = stepSources[i]!;
-        const engine = getEngine(source);
-        const exec = await executeForSource(source, engine, step.subQuestion, undefined, step.outputColumns);
-        stepResults.push({ rows: exec.rows, columns: exec.columns });
-        stepDisplays.push({ sourceId: source.id, query: exec.display });
-      }
-      const combined = await stage('execution', async () => {
-        const c = combineFederated(stepResults, plan);
-        return { value: c, detail: `joined ${plan.steps.length} sources → ${c.rows.length} rows`, output: { joinKey: plan.joinKey ?? 'sku', rows: c.rows.length } };
+      const summary = await stage('narration', async () => {
+        const messages = buildSynthesisMessages(
+          standalone,
+          outcomes.map((o) => ({ sourceName: o.source.name, engine: o.source.engine, content: o.content })),
+        );
+        const out = await narrate(messages, (delta) => emit({ type: 'narration', delta }));
+        usageParts.push(out.usage);
+        trace.recordGeneration({ name: 'synthesis', model: out.model, input: messages, output: out.text, usage: out.usage, startTime: out.startTime, endTime: out.endTime });
+        return { value: out.text, output: { summary: out.text } };
       });
-      rows = combined.rows;
-      columns = combined.columns;
-      displayQuery = JSON.stringify({ plan, steps: stepDisplays }, null, 2);
+
+      const usage = sumUsage(usageParts);
+      const result: QueryResult = {
+        question,
+        kind: 'data',
+        presentation: 'text',
+        download: 'none',
+        sourceId: cacheSourceKey,
+        sourceName: plannedSteps.map((x) => x.source.name).join(' + '),
+        engine: 'multi',
+        currency: primary.currency,
+        sql: JSON.stringify(outcomes.map((o) => ({ source: o.source.id, query: o.display })), null, 2),
+        columns: [],
+        rows: [],
+        rowCount: 0,
+        summary,
+        chart: null,
+        chartRequested: false,
+        cached: false,
+        attempts: 1,
+        timings,
+        usage,
+        traceId: trace.id,
+        traceUrl: trace.url,
+      };
+      emit({ type: 'rows', columns: [], rows: [], rowCount: 0, chart: null, chartRequested: false });
+      emit({ type: 'result', result });
+      await appendTurn(opts.sessionId, { question, summary, sourceId: result.sourceId, columns: [], rows: [] });
+      if (config.pipeline.cacheEnabled && !opts.restricted && !opts.bypassCache) {
+        await setCachedResult(cacheSourceKey, cacheKey, result, config.pipeline.cacheTtlSeconds).catch((err) =>
+          logger.warn({ err }, 'failed to write multi-source cache'),
+        );
+      }
+      trace.end({ multiSource: true, sources: plannedSteps.length, costUsd: usage.estimatedCostUsd });
+      logger.info({ sources: plannedSteps.map((x) => x.source.id), costUsd: usage.estimatedCostUsd }, 'multi-source answered');
+      return result;
     }
+
+    // ---- DOCUMENT Q&A (retrieval over passages, not a query) --------------
+    if (primary.engine === 'documents') {
+      const passages = await stage('retrieval', async () => {
+        const found = await searchDocumentChunks(appPool, primary.id, embedding, config.pipeline.retrievalTopK);
+        if (found.length === 0) {
+          throw new PipelineError('This document has no indexed text. Try re-uploading it.', 'retrieval');
+        }
+        return { value: found, detail: `${found.length} passages`, output: { passages: found.length } };
+      });
+      const answer = await stage('narration', async () => {
+        const messages = buildDocumentAnswerMessages(standalone, passages);
+        const out = await narrate(messages, (delta) => emit({ type: 'narration', delta }));
+        usageParts.push(out.usage);
+        trace.recordGeneration({
+          name: 'document-answer',
+          model: out.model,
+          input: messages,
+          output: out.text,
+          usage: out.usage,
+          startTime: out.startTime,
+          endTime: out.endTime,
+        });
+        return { value: out.text, output: { summary: out.text } };
+      });
+
+      const usage = sumUsage(usageParts);
+      const provenance = passages
+        .map((p, i) => `[Passage ${i + 1}${p.page ? `, page ${p.page}` : ''}]\n${p.content}`)
+        .join('\n\n');
+      const result: QueryResult = {
+        question,
+        kind: 'data',
+        presentation: 'text',
+        download: 'none',
+        sourceId: primary.id,
+        sourceName: primary.name,
+        engine: primary.engine,
+        currency: primary.currency,
+        sql: provenance,
+        columns: [],
+        rows: [],
+        rowCount: 0,
+        summary: answer,
+        chart: null,
+        chartRequested: false,
+        cached: false,
+        attempts: 1,
+        timings,
+        usage,
+        traceId: trace.id,
+        traceUrl: trace.url,
+      };
+      emit({ type: 'rows', columns: [], rows: [], rowCount: 0, chart: null, chartRequested: false });
+      emit({ type: 'result', result });
+      await appendTurn(opts.sessionId, { question, summary: answer, sourceId: primary.id, columns: [], rows: [] });
+      if (config.pipeline.cacheEnabled && !opts.restricted && !opts.bypassCache) {
+        await setCachedResult(cacheSourceKey, cacheKey, result, config.pipeline.cacheTtlSeconds).catch((err) =>
+          logger.warn({ err }, 'failed to write document answer cache'),
+        );
+      }
+      trace.end({ document: true, passages: passages.length, costUsd: usage.estimatedCostUsd });
+      logger.info({ sourceId: primary.id, passages: passages.length }, 'document answered');
+      return result;
+    }
+
+    // ---- EXECUTE ---------------------------------------------------------
+    const engine = getEngine(primary);
+    const exec = await executeForSource(primary, engine, standalone, embedding);
+    const rows: Row[] = exec.rows;
+    const columns: ColumnMeta[] = exec.columns;
+    const displayQuery: string = exec.display;
 
     // ---- Rows + chart ----------------------------------------------------
     const rowCount = rows.length;
@@ -515,9 +607,9 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       kind: 'data',
       presentation,
       download,
-      sourceId: federated ? stepSources.map((s) => s.id).join('+') : primary.id,
-      sourceName: federated ? stepSources.map((s) => s.name).join(' + ') : primary.name,
-      engine: federated ? 'federated' : primary.engine,
+      sourceId: primary.id,
+      sourceName: primary.name,
+      engine: primary.engine,
       currency: primary.currency,
       sql: displayQuery,
       columns,
@@ -552,8 +644,8 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
     });
 
     emit({ type: 'result', result });
-    trace.end({ rowCount, federated, costUsd: usage.estimatedCostUsd });
-    logger.info({ federated, sources: stepSources.map((s) => s.id), rowCount, costUsd: usage.estimatedCostUsd }, 'question answered');
+    trace.end({ rowCount, costUsd: usage.estimatedCostUsd });
+    logger.info({ sourceId: primary.id, rowCount, costUsd: usage.estimatedCostUsd }, 'question answered');
     return result;
   } catch (err) {
     const stageTag = err instanceof PipelineError ? err.stage : undefined;
@@ -566,72 +658,4 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
     await observability.flush();
   }
 
-  /**
-   * Decide the plan: honour a forced source; otherwise ask the planner and fall
-   * back to embedding/LLM routing if planning fails or references a bad source.
-   */
-  async function decidePlan(
-    q: string,
-    allSources: DataSourceRow[],
-    forced: string | undefined,
-    embedding: number[],
-  ): Promise<Plan> {
-    if (allSources.length === 0) {
-      throw new PipelineError(
-        'No data sources are connected to this workspace yet. An admin can connect one in Settings.',
-        'routing',
-      );
-    }
-    if (forced) {
-      const src = allSources.find((s) => s.id === forced);
-      if (!src) throw new PipelineError(`Unknown data source: "${forced}"`, 'routing');
-      return { steps: [{ sourceId: src.id, subQuestion: q, outputColumns: ['*'] }] };
-    }
-    // Only one candidate (e.g. a follow-up narrowed to the conversation's source):
-    // use it directly rather than re-routing, which could leak to another source.
-    if (allSources.length === 1) {
-      return { steps: [{ sourceId: allSources[0]!.id, subQuestion: q, outputColumns: ['*'] }] };
-    }
-    const described = allSources.filter((s) => s.description);
-    if (described.length >= 1) {
-      try {
-        // Enrich each source with its actual entities + field names so the
-        // planner attributes concepts (e.g. "brand") to the source that has them.
-        const plannerSources = await Promise.all(
-          described.map(async (s) => {
-            const chunks = await listSchemaChunks(appPool, s.id);
-            const entities = chunks
-              .map((c) => `${c.tableName}(${fieldNames(c.metadata).slice(0, 14).join(', ')})`)
-              .join('; ');
-            const notes = s.instructions ? ` Admin notes: ${s.instructions}` : '';
-            return {
-              id: s.id,
-              name: s.name,
-              engine: s.engine,
-              description: `${s.description!}${notes} — fields available: ${entities}`,
-            };
-          }),
-        );
-        const planned = await runPlanner(llm, q, plannerSources);
-        usageParts.push(planned.usage);
-        trace.recordGeneration({
-          name: 'plan',
-          model: llm.chatModel,
-          input: { question: q, sources: described.map((s) => s.id) },
-          output: planned.plan,
-          usage: planned.usage,
-          startTime: planned.startTime,
-          endTime: planned.endTime,
-        });
-        const valid = planned.plan.steps.every((st) => allSources.some((s) => s.id === st.sourceId));
-        if (valid) return planned.plan;
-      } catch (err) {
-        logger.warn({ err }, 'planner failed; falling back to routing');
-      }
-    }
-    // Fallback: single-source routing.
-    const decision = await routeSource(appPool, llm, opts.orgId, q, embedding);
-    if (decision.routerCall) usageParts.push(decision.routerCall.usage);
-    return { steps: [{ sourceId: decision.source.id, subQuestion: q, outputColumns: ['*'] }] };
-  }
 }

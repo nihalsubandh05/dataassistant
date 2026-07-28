@@ -31,7 +31,7 @@ export async function condenseQuestion(
     messages: [
       {
         role: 'system',
-        content: `Rewrite a follow-up question into a fully standalone question using the conversation history. Resolve pronouns and references such as "those", "that region", "instead", "last year", "same but for X". If the question is already standalone, return it unchanged. Output ONLY the rewritten question — no preamble, no quotes.`,
+        content: `Rewrite a follow-up question into a fully standalone question using the conversation history. Resolve pronouns and references such as "those", "that region", "instead", "last year", "same but for X". Resolve "that"/"those"/"it" to the MOST RECENT answer they could refer to — default to the immediately preceding turn unless the wording clearly points to an earlier one. If the question is already standalone, return it unchanged. Output ONLY the rewritten question — no preamble, no quotes.`,
       },
       {
         role: 'user',

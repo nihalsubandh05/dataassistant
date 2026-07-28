@@ -13,6 +13,8 @@ function engineLabel(engine?: string): string {
   if (engine === 'mongodb') return 'MongoDB';
   if (engine === 'postgres') return 'Postgres';
   if (engine === 'federated') return 'Federated';
+  if (engine === 'multi') return 'Multiple sources';
+  if (engine === 'documents') return 'Document';
   return engine ?? '';
 }
 
@@ -28,10 +30,16 @@ function MetaFooter({ turn, isDev }: { turn: Turn; isDev: boolean }) {
           {turn.engine && <span className="engine-pill">{engineLabel(turn.engine)}</span>}
         </span>
       )}
-      {turn.rowCount !== undefined && (
-        <span className="meta__item">
-          {turn.rowCount} row{turn.rowCount === 1 ? '' : 's'}
-        </span>
+      {turn.engine === 'documents' ? (
+        <span className="meta__item">answered from document</span>
+      ) : turn.engine === 'multi' ? (
+        <span className="meta__item">combined from multiple sources</span>
+      ) : (
+        turn.rowCount !== undefined && (
+          <span className="meta__item">
+            {turn.rowCount} row{turn.rowCount === 1 ? '' : 's'}
+          </span>
+        )
       )}
       {turn.cached && <span className="badge badge--cache">cached</span>}
       {turn.attempt > 1 && <span className="badge badge--correct">self-corrected ×{turn.attempt - 1}</span>}
