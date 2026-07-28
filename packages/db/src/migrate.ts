@@ -234,6 +234,27 @@ export async function runMigrations(
         );
         CREATE INDEX IF NOT EXISTS eval_cases_org_idx ON eval_cases (org_id, created_at DESC);`,
     },
+    {
+      // Document Q&A: passages extracted from an uploaded document (PDF/text),
+      // each embedded so a question can retrieve the relevant text. This is the
+      // unstructured counterpart to schema_chunks — answered by retrieval over
+      // the text, never a generated query.
+      id: '017_document_chunks',
+      sql: `
+        CREATE TABLE IF NOT EXISTS document_chunks (
+          id          BIGSERIAL PRIMARY KEY,
+          source_id   TEXT NOT NULL REFERENCES data_sources(id) ON DELETE CASCADE,
+          ordinal     INT NOT NULL,
+          content     TEXT NOT NULL,
+          page        INT,
+          embedding   vector(${dim}) NOT NULL,
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+          UNIQUE (source_id, ordinal)
+        );
+        CREATE INDEX IF NOT EXISTS idx_document_chunks_source ON document_chunks(source_id);
+        CREATE INDEX IF NOT EXISTS idx_document_chunks_embedding
+          ON document_chunks USING hnsw (embedding vector_cosine_ops);`,
+    },
   ];
 
   const client = await pool.connect();

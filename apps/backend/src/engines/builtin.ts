@@ -140,11 +140,12 @@ const CONNECTORS: ConnectorPlugin[] = [
   // ------------------------------------------------------------------- files
   {
     id: 'files',
-    name: 'Files — CSV & Excel',
+    name: 'Files — spreadsheets & documents',
     category: 'file',
     mode: 'structured',
     status: 'stable',
-    description: 'Upload a spreadsheet (.csv, .tsv, .xlsx) and ask questions about it — no database needed.',
+    description:
+      'Upload a spreadsheet (.csv, .tsv, .xlsx) to query it, or a document (.pdf, .md) to ask questions about its text — no database needed.',
     fields: [],
   },
   {

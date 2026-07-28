@@ -26,6 +26,7 @@
     "jsonwebtoken": "^9.0.2",
     "langfuse": "^3.29.1",
     "mongodb": "^6.9.0",
+    "pdf-parse": "^1.1.1",
     "pgsql-ast-parser": "^12.0.1",
     "pino": "^9.4.0",
     "pino-http": "^10.3.0",
