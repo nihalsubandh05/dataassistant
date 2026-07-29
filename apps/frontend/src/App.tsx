@@ -157,11 +157,14 @@ export function App() {
   // chat), reflect it in the URL so a reload restores it. replaceState keeps
   // history clean (the empty "/" becomes "/c/:id").
   useEffect(() => {
-    if (conversationId && routeConvId !== conversationId) {
+    // Only sync the URL while on a chat view — otherwise this would drag the user
+    // back to the conversation when they navigate to /settings (or /accept-invite).
+    const onChatView = path === '/' || path.startsWith('/c/');
+    if (onChatView && conversationId && routeConvId !== conversationId) {
       window.history.replaceState({}, '', `/c/${conversationId}`);
       setPath(`/c/${conversationId}`);
     }
-  }, [conversationId, routeConvId]);
+  }, [conversationId, routeConvId, path]);
 
   // Track whether the user is near the bottom (so we don't yank them up while
   // they're reading scrollback).
@@ -240,7 +243,13 @@ export function App() {
   // Settings is its own page (role-gated). Guard so a non-admin URL just redirects.
   if (path === '/settings') {
     if (user && (user.role === 'owner' || user.role === 'admin')) {
-      return <Settings user={user} onClose={() => navigate('/')} onSourcesChanged={loadSources} />;
+      return (
+        <Settings
+          user={user}
+          onClose={() => navigate(conversationId ? `/c/${conversationId}` : '/')}
+          onSourcesChanged={loadSources}
+        />
+      );
     }
     return (
       <div className="app-loading">
