@@ -1,68 +1,16 @@
 # ============================================================================
-#  Databases and cache for the application.
+#  Local infrastructure for development:
+#   - appdb : the application's OWN store (Postgres + pgvector) for schema
+#             embeddings, the data-source registry, and user accounts.
+#   - cache : Redis (query cache, rate-limit store, LLM response cache).
 #
-#  - targetdb : the e-commerce database we answer questions ABOUT.
-#               Seeded with schema + synthetic data + a read-only role.
-#  - appdb    : the application's OWN store (pgvector) for schema embeddings,
-#               the data-source registry, and user accounts.
-#
-#  A third store, catalogdb (MongoDB), holds the product catalog + reviews
-#  (polyglot persistence for the same business).
-#
-#  Host ports are chosen to avoid clashing with other local containers:
-#     targetdb   -> localhost:5440   (Postgres: transactional store, ₹)
-#     appdb      -> localhost:5441   (Postgres/pgvector: app metadata)
-#     catalogdb  -> localhost:27018  (MongoDB: product catalog + reviews)
-#
-#  `docker compose up` runs everything in infra/seed/{target,app} at first
-#  init (empty volume). Use `npm run infra:reset` to wipe and re-seed.
+#  Host ports:  appdb -> localhost:5441    cache -> localhost:6380
+#  `docker compose up` runs infra/seed/app at first init (creates the pgvector
+#  extension). Data sources are added by an admin through the UI.
 # ============================================================================
 name: text-to-sql-rag
 
 services:
-  targetdb:
-    image: pgvector/pgvector:pg16
-    container_name: ttsr_targetdb
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: ecommerce
-    ports:
-      - "5440:5432"
-    volumes:
-      - targetdb_data:/var/lib/postgresql/data
-      # Scripts here run in alphabetical order on first init only.
-      - ./seed/target:/docker-entrypoint-initdb.d:ro
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d ecommerce"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  # MongoDB — the product catalog + reviews store (polyglot persistence).
-  # Seeded on first init with an Indian product catalog and customer reviews,
-  # plus a read-only user the backend connects as.
-  catalogdb:
-    image: mongo:7
-    container_name: ttsr_catalogdb
-    restart: unless-stopped
-    environment:
-      MONGO_INITDB_ROOT_USERNAME: root
-      MONGO_INITDB_ROOT_PASSWORD: mongopass
-      MONGO_INITDB_DATABASE: catalog
-    ports:
-      - "27018:27017"
-    volumes:
-      - catalogdb_data:/data/db
-      - ./seed/mongo:/docker-entrypoint-initdb.d:ro
-    healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  # Redis — query cache, distributed rate-limit store, and LLM response cache.
   cache:
     image: redis:7-alpine
     container_name: ttsr_cache
@@ -96,6 +44,4 @@ services:
       retries: 10
 
 volumes:
-  targetdb_data:
   appdb_data:
-  catalogdb_data:

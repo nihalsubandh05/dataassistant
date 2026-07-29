@@ -41,19 +41,9 @@ const EnvSchema = z.object({
   LANGFUSE_SECRET_KEY: z.string().optional(),
   LANGFUSE_BASE_URL: z.string().url().default('https://cloud.langfuse.com'),
 
-  // Databases
+  // The app's own database (metadata + pgvector). Data sources are added by admins
+  // through the UI, not via env.
   APP_DATABASE_URL: z.string().min(1, 'APP_DATABASE_URL is required'),
-  // Optional demo Postgres source. Leave unset for a clean install — users add
-  // their own sources through the UI. Only set to seed a sample source on migrate.
-  TARGET_DATABASE_URL: z.string().optional(),
-  TARGET_SOURCE_ID: z.string().default('sales'),
-  TARGET_SOURCE_NAME: z.string().default('Sales (Postgres)'),
-  TARGET_SOURCE_CURRENCY: z.string().default('₹'),
-  // Optional second (MongoDB) source — the product catalog + reviews.
-  MONGO_DATABASE_URL: z.string().optional(),
-  MONGO_SOURCE_ID: z.string().default('catalog'),
-  MONGO_SOURCE_NAME: z.string().default('Product catalog (MongoDB)'),
-  MONGO_SOURCE_CURRENCY: z.string().default('₹'),
 
   // Pipeline tuning
   PORT: intWithDefault(4000),
@@ -146,14 +136,6 @@ function loadConfig() {
     },
     db: {
       appUrl: env.APP_DATABASE_URL,
-      targetUrl: env.TARGET_DATABASE_URL,
-      initialSourceId: env.TARGET_SOURCE_ID,
-      initialSourceName: env.TARGET_SOURCE_NAME,
-      initialSourceCurrency: env.TARGET_SOURCE_CURRENCY,
-      mongoUrl: env.MONGO_DATABASE_URL,
-      mongoSourceId: env.MONGO_SOURCE_ID,
-      mongoSourceName: env.MONGO_SOURCE_NAME,
-      mongoSourceCurrency: env.MONGO_SOURCE_CURRENCY,
     },
     pipeline: {
       maxRowLimit: env.MAX_ROW_LIMIT,
