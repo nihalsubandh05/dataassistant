@@ -29,6 +29,8 @@ export interface ChatModelOptions {
   temperature?: number;
   json?: boolean;
   maxTokens?: number;
+  /** Fixed seed for more reproducible outputs (best-effort, model-dependent). */
+  seed?: number;
 }
 
 /**
@@ -43,7 +45,14 @@ export function createChatModel(cfg: LangChainProviderConfig, opts: ChatModelOpt
     temperature: opts.temperature ?? 0,
     streamUsage: true,
     ...(opts.maxTokens ? { maxTokens: opts.maxTokens } : {}),
-    ...(opts.json ? { modelKwargs: { response_format: { type: 'json_object' } } } : {}),
+    ...(opts.json || opts.seed !== undefined
+      ? {
+          modelKwargs: {
+            ...(opts.json ? { response_format: { type: 'json_object' } } : {}),
+            ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
+          },
+        }
+      : {}),
     ...(cfg.baseURL ? { configuration: { baseURL: cfg.baseURL } } : {}),
   });
 }

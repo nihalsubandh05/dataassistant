@@ -204,7 +204,6 @@ export class MongoEngine implements Engine {
 - Use only the collections and fields provided in the schema context. Do not invent fields.
 - The pipeline MUST be read-only. Allowed stages: $match, $group, $sort, $project, $limit, $skip, $count, $unwind, $sortByCount, $addFields, $set, $facet, $bucket, $lookup, $replaceRoot. NEVER use $out, $merge, $where, $function, or $accumulator.
 - Always include a $limit stage with value <= ${maxRows} (append one at the end if needed).
-- Money values are in Indian Rupees (₹).
 - For relative dates use aggregation date math against "$$NOW", e.g. { "$match": { "created_at": { "$gte": { "$dateSubtract": { "startDate": "$$NOW", "unit": "day", "amount": 90 } } } } }.
 - Prefer $group for aggregations and $sort + $limit for "top N" questions. Rename computed fields with clear names via $project.
 - When filtering by a name/title/label the user typed, match case-insensitively and allow partial matches using a regex, e.g. { "$match": { "title": { "$regex": "value", "$options": "i" } } }, unless an exact match is clearly intended — this keeps lookups robust to spacing and capitalization.
