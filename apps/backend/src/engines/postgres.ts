@@ -73,8 +73,8 @@ export class PostgresEngine implements Engine {
 
   /**
    * A few example values from identifying text columns — so the router can tell
-   * which source actually CONTAINS an entity (e.g. brand "Peter England" vs a
-   * product "Max Classic 70"), not just which sounds topically similar. Bounded
+   * which source actually CONTAINS an entity's exact value, not just which sounds
+   * topically similar. Bounded
    * scan; skipped entirely when ROUTING_VALUE_SAMPLING is off.
    */
   private async sampleValues(table: string, columns: ColumnInfo[]): Promise<string> {

@@ -16,7 +16,7 @@ export interface EngineEntity {
   metadata: ChunkMetadata;
   /** Structured text fed to the describer LLM to produce the embedded summary. */
   describeInput: string;
-  /** A few example values ("Example values — brand: [Xiaomi, …]") appended to
+  /** A few example values ("Example values — <column>: [<value>, …]") appended to
    *  the embedded content so the router can match an entity to the source that
    *  actually contains it. Optional. */
   valueHints?: string;

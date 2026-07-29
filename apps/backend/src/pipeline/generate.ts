@@ -32,7 +32,7 @@ function usageFrom(meta: { input_tokens?: number; output_tokens?: number; total_
 export async function generateQuery(messages: ChatMessage[]): Promise<GenerateOutput> {
   const chain = RunnableSequence.from([
     (msgs: ChatMessage[]) => toLangChainMessages(msgs),
-    chatModel({ temperature: 0 }),
+    chatModel({ temperature: 0, seed: 7 }),
   ]);
 
   const startTime = new Date();

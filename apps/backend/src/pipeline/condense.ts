@@ -31,7 +31,7 @@ export async function condenseQuestion(
     messages: [
       {
         role: 'system',
-        content: `Rewrite a follow-up question into a fully standalone question using the conversation history. Resolve pronouns and references such as "those", "that region", "instead", "last year", "same but for X". Resolve "that"/"those"/"it" to the MOST RECENT answer they could refer to — default to the immediately preceding turn unless the wording clearly points to an earlier one. If the question is already standalone, return it unchanged. Output ONLY the rewritten question — no preamble, no quotes.`,
+        content: `Rewrite a follow-up question into a fully standalone question using the conversation history. Resolve pronouns and references such as "those", "that region", "instead", "same but for X". Resolve "that"/"those"/"it" to the MOST RECENT answer they could refer to — default to the immediately preceding turn unless the wording clearly points to an earlier one. Keep relative time expressions RELATIVE: never convert "today", "last month", "this year", "last quarter", "last week", or "last year" into a specific date, month, or year — leave them as the relative phrase. If the question is already standalone, return it unchanged. Output ONLY the rewritten question — no preamble, no quotes.`,
       },
       {
         role: 'user',

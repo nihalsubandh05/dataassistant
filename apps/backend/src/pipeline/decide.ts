@@ -43,7 +43,7 @@ intent — decide carefully; when unsure between data and chat, choose "data":
 
 steps — THE KEY DECISION (default hard to ONE step):
 - Use EXACTLY ONE step for any single question or ask — even if OTHER sources contain related-looking data. One source answers the vast majority of questions. Picking a second source "just in case" is WRONG and pollutes the answer.
-- Use MULTIPLE steps ONLY when the user's message explicitly asks for TWO OR MORE DISTINCT things that live in DIFFERENT sources — usually joined by "and"/"also" (e.g. "our leave policy AND our total revenue" = a document + a database). Each step gets a self-contained sub-question for that one source.
+- Use MULTIPLE steps ONLY when the user's message explicitly asks for TWO OR MORE DISTINCT things that live in DIFFERENT sources — usually joined by "and"/"also" (a fact from one source AND a separate fact from another). Each step gets a self-contained sub-question for that one source.
 - If a single source can fully answer, you MUST use one step. When in doubt, use one step. Never exceed ${MAX_STEPS} steps; never list the same source twice.
 - Judge each source by the actual content shown, not by matching words. Every sourceId MUST be exactly one of the provided ids.
 

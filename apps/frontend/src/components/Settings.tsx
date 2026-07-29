@@ -980,7 +980,7 @@ function EditSourceForm({
           <input
             value={allowedTables}
             onChange={(e) => setAllowedTables(e.target.value)}
-            placeholder="orders, customers"
+            placeholder="table_name, another_table"
           />
         </label>
         <label className="field">
