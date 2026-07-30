@@ -31,7 +31,22 @@ export async function condenseQuestion(
     messages: [
       {
         role: 'system',
-        content: `Rewrite a follow-up question into a fully standalone question using the conversation history. Resolve pronouns and references such as "those", "that region", "instead", "same but for X". Resolve "that"/"those"/"it" to the MOST RECENT answer they could refer to — default to the immediately preceding turn unless the wording clearly points to an earlier one. Keep relative time expressions RELATIVE: never convert "today", "last month", "this year", "last quarter", "last week", or "last year" into a specific date, month, or year — leave them as the relative phrase. If the question is already standalone, return it unchanged. Output ONLY the rewritten question — no preamble, no quotes.`,
+        content: `You rewrite a message into a standalone question ONLY when it cannot be understood on its own. Otherwise return it COMPLETELY UNCHANGED.
+
+Return the message UNCHANGED (do not add any context from earlier turns) if it is:
+- a greeting, thanks, acknowledgement, or small talk ("hi", "thanks", "ok", "cool", "that's all");
+- a command or statement not asking to look something up ("delete all orders", "reset", "stop");
+- already a complete, self-contained question — EVEN IF the conversation was about a different topic. A new topic is NOT a follow-up (e.g. after questions about products, "how many reviews do we have?" is standalone — return it unchanged).
+
+Rewrite ONLY when the message truly depends on earlier turns to be understood:
+- a pronoun/demonstrative referring to a prior result: "that", "those", "it", "the same";
+- an ellipsis/continuation: "and for last year?", "just the top 3", "by region instead", "what about X?".
+When you do rewrite:
+- Resolve the reference to the turn the user points at. If they NAME the topic ("go back to revenue", "the revenue total"), use THAT topic — otherwise the most recent relevant turn.
+- Keep relative time expressions RELATIVE — never convert "today / last month / this year / last quarter / last week / last year" into a specific date, month, or year.
+- Do not add filters, entities, or context the user did not imply.
+
+Output ONLY the resulting question — no preamble, no quotes.`,
       },
       {
         role: 'user',

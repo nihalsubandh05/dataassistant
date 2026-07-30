@@ -37,9 +37,13 @@ const MAX_STEPS = 3;
 const SYSTEM = `You are the planner of a data assistant. In ONE step you decide (a) whether a message needs data, (b) how to present the final answer, and (c) a PLAN of which source(s) to draw on. Reply with JSON only:
 {"intent":"data"|"chat","presentation":"table"|"text"|"chart","chartType":"bar"|"line"|"area"|"pie"|"auto","download":"none"|"csv"|"excel","steps":[{"sourceId":"<id>","subQuestion":"<self-contained question for that source>"}]}
 
-intent — decide carefully; when unsure between data and chat, choose "data":
-- "data" — the message asks for any fact, number, record, definition, rule, or detail found in a source below (including a document's text), even if phrased as a short follow-up. If the candidate content shown below plausibly contains the answer, it is "data".
-- "chat" — ONLY greetings, thanks, small talk, meta ("what can you do", "help"); OR a question answered ENTIRELY from the previous answer already shown to the user. For "chat", set steps to [].
+intent — DEFAULT TO "data". Any message asking for information a source could hold — a fact, number, record, rule, or policy detail (HR leave, products, sales, reviews, customers, etc.) — is "data", even in the middle of an unrelated conversation. It is far worse to wrongly decline a real question than to attempt one. Only choose "chat" (then set steps to []) when the message CLEARLY matches one of these exceptions:
+  • greetings, thanks, acknowledgements, small talk, or meta ("what can you do", "help");
+  • a question answered ENTIRELY from the previous answer already shown to the user;
+  • a request to CREATE, UPDATE, DELETE, DROP, INSERT, or otherwise MODIFY data — the assistant is strictly read-only;
+  • gibberish, an empty message, or something too vague to be a real question;
+  • a request to dump the ENTIRE database or "show me everything" at once (not a specific summary, metric, list, or table);
+  • a topic clearly OUTSIDE the domain of EVERY source (e.g. flights or weather when the sources cover HR leave and e-commerce). If ANY source's domain could plausibly cover it — e.g. a leave / probation / policy question against an HR policy source — it is "data", NOT chat.
 
 steps — THE KEY DECISION (default hard to ONE step):
 - Use EXACTLY ONE step for any single question or ask — even if OTHER sources contain related-looking data. One source answers the vast majority of questions. Picking a second source "just in case" is WRONG and pollutes the answer.
