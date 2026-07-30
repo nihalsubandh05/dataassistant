@@ -20,6 +20,7 @@ import { questionHash } from '../util/hash.js';
 import { answerChat } from './chat.js';
 import { planQuery, type ChartTypeChoice } from './decide.js';
 import { suggestChart } from './chart.js';
+import { generateChartSpec } from './visualize.js';
 import { condenseQuestion } from './condense.js';
 import { generateQuery } from './generate.js';
 import { governor, GovernorError } from './governor.js';
@@ -601,6 +602,27 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       return { value: out.text, output: { summary: out.text } };
     });
 
+    // ---- VISUALIZE: an LLM-generated Vega-Lite spec for any chart type -----
+    // Runs only when a chart was asked for; the spec is declarative JSON (no code
+    // executed) and carries no data — the rows are injected at render time.
+    let vegaSpec: string | null = null;
+    if (chartRequested && rows.length > 0) {
+      const viz = await generateChartSpec(standalone, columns, rows);
+      vegaSpec = viz.spec;
+      if (viz.usage) {
+        usageParts.push(viz.usage);
+        trace.recordGeneration({
+          name: 'visualize',
+          model: llm.chatModel,
+          input: { question: standalone, columns: columns.map((c) => c.name) },
+          output: viz.spec,
+          usage: viz.usage,
+          startTime: viz.startTime,
+          endTime: viz.endTime,
+        });
+      }
+    }
+
     const usage = sumUsage(usageParts);
     const result: QueryResult = {
       question,
@@ -617,6 +639,7 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       rowCount,
       summary,
       chart,
+      vegaSpec,
       chartRequested,
       cached: false,
       attempts: 1,

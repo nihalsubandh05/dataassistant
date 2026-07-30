@@ -43,6 +43,8 @@ export interface Turn {
   rows?: Row[];
   rowCount?: number;
   chart?: ChartSpec | null;
+  /** LLM-generated Vega-Lite spec (JSON string, no data) for any chart type. */
+  vegaSpec?: string | null;
   /** True if the user's question asked for a chart (drives default display). */
   chartRequested: boolean;
   summary: string;
