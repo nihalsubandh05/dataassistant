@@ -233,6 +233,44 @@ Strict rules:
   ];
 }
 
+/**
+ * Ask the model for a Vega-Lite v5 chart spec for the result data. It emits ONLY
+ * the spec (no data — the rows are injected at render time), so ANY chart type is
+ * possible (scatter, histogram, heatmap, …) with no model code ever executed.
+ */
+export function buildChartSpecMessages(
+  question: string,
+  columns: Array<{ name: string; type: string }>,
+  sampleRows: Row[],
+): ChatMessage[] {
+  const cols = columns.map((c) => `- ${c.name} (${c.type})`).join('\n');
+  return [
+    {
+      role: 'system',
+      content: `You design a chart for tabular data by producing a Vega-Lite v5 specification as JSON.
+
+Rules:
+- Output ONLY the JSON spec — no prose, no markdown fences.
+- Do NOT include a "data" field. The rows are supplied separately and injected at render time; just reference column names in the encodings.
+- Use ONLY the exact column names listed. Never invent columns.
+- Pick the mark and encodings that best fit the data shape AND the user's request:
+  • two numeric columns → "point" (scatter); a third numeric as size = bubble chart
+  • one numeric column's distribution → "bar" with a binned x ({"bin": true}) = histogram
+  • a category column + a numeric measure → "bar"
+  • a temporal column + a numeric measure → "line" (or "area")
+  • parts of a whole with few categories → "arc" with theta + color (pie)
+  • two categoricals + a numeric → "rect" with color (heatmap)
+  Honour an explicit request ("scatter plot", "histogram", "heat map", …).
+- Add a short "title", set "width": "container" and "height": 320, and give axes readable titles.
+- It MUST be valid Vega-Lite v5.`,
+    },
+    {
+      role: 'user',
+      content: `User request: ${question}\n\nColumns:\n${cols}\n\nSample rows (JSON):\n${JSON.stringify(sampleRows.slice(0, 12))}\n\nReturn the Vega-Lite JSON spec:`,
+    },
+  ];
+}
+
 /** One source's contribution to a multi-source answer (already sanitised). */
 export interface SynthesisPart {
   sourceName: string;

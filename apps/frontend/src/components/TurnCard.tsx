@@ -6,6 +6,7 @@ import { formatCost, formatMs } from '../format.js';
 import type { Turn } from '../types.js';
 import { PipelineStatus } from './PipelineStatus.js';
 import { ResultChart } from './ResultChart.js';
+import { VegaChart } from './VegaChart.js';
 import { ResultTable } from './ResultTable.js';
 import { SqlDisclosure } from './SqlDisclosure.js';
 
@@ -76,7 +77,8 @@ export function TurnCard({
   const isChartReq = turn.presentation === 'chart';
   const wantsFile = turn.download === 'excel' || turn.download === 'csv';
   const hasData = Boolean(turn.rows && turn.columns && turn.rows.length > 0);
-  const chartable = Boolean(turn.chart && turn.chart.type !== 'none' && hasData);
+  const hasVega = Boolean(turn.vegaSpec);
+  const chartable = hasData && (hasVega || Boolean(turn.chart && turn.chart.type !== 'none'));
   // Show a chart when the question asked for one (or the user opts in) and it's chartable.
   const showChart = chartable && (isChartReq || userWantsChart);
   // The table is the PRIMARY view only for a plain table answer — not when the
@@ -126,9 +128,13 @@ export function TurnCard({
 
         {turn.summary && <p className="summary">{turn.summary}</p>}
 
-        {showChart && turn.chart && (
+        {showChart && (
           <div className="chart-wrap" ref={chartRef}>
-            <ResultChart chart={turn.chart} columns={turn.columns!} rows={turn.rows!} />
+            {hasVega ? (
+              <VegaChart spec={turn.vegaSpec!} rows={turn.rows!} />
+            ) : (
+              turn.chart && <ResultChart chart={turn.chart} columns={turn.columns!} rows={turn.rows!} />
+            )}
           </div>
         )}
 

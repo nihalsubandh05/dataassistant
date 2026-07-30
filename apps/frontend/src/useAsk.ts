@@ -88,6 +88,7 @@ function applyEvent(turn: Turn, event: StreamEvent): Turn {
         rows: event.result.rows,
         rowCount: event.result.rowCount,
         chart: event.result.chart,
+        vegaSpec: event.result.vegaSpec ?? null,
         chartRequested: event.result.chartRequested,
         summary: event.result.summary,
       };

@@ -95,6 +95,10 @@ export const QueryResultSchema = z.object({
   /** Plain-English narration of the rows (no invented numbers). */
   summary: z.string(),
   chart: ChartSpecSchema.nullable(),
+  /** An LLM-generated Vega-Lite spec (JSON string, WITHOUT data — the rows are
+   *  injected at render time). Enables any chart type (scatter, histogram, …).
+   *  Null when no chart was produced; the `chart` heuristic above is the fallback. */
+  vegaSpec: z.string().nullable().optional(),
   /** Whether the user explicitly asked for a chart (drives default chart display). */
   chartRequested: z.boolean(),
   /** True if served from the query cache (LLM skipped). */
