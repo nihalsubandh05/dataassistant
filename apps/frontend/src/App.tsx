@@ -10,6 +10,7 @@ import {
   logout,
 } from './api.js';
 import { AcceptInvite } from './components/AcceptInvite.js';
+import { Dashboards } from './components/Dashboards.js';
 import { Onboarding } from './components/Onboarding.js';
 import { Settings } from './components/Settings.js';
 import { Sidebar } from './components/Sidebar.js';
@@ -99,6 +100,9 @@ export function App() {
   }, []);
   /** The conversation id the URL points at (/c/:id), or null. */
   const routeConvId = path.startsWith('/c/') ? decodeURIComponent(path.slice(3)) : null;
+  /** Dashboards route: /dashboards (list) or /dashboards/:id (one board). */
+  const onDashboards = path === '/dashboards' || path.startsWith('/dashboards/');
+  const routeDashboardId = path.startsWith('/dashboards/') ? Number(path.slice('/dashboards/'.length)) : null;
 
   // --- auth ---
   const [user, setUser] = useState<User | null>(null);
@@ -270,46 +274,56 @@ export function App() {
         onDeleteConversation={removeConversation}
         onLogout={handleLogout}
         onOpenSettings={() => navigate('/settings')}
+        onOpenDashboards={() => navigate('/dashboards')}
+        onDashboards={onDashboards}
       />
 
-      <main className="main">
-        <div className={`messages${turns.length === 0 ? ' messages--empty' : ''}`} ref={messagesRef}>
-          <div className="messages__inner" ref={messagesInnerRef}>
-            {turns.length === 0 ? (
-              <EmptyState sources={sources} onExample={submit} />
-            ) : (
-              turns.map((t) => (
-                <TurnCard
-                  key={t.id}
-                  turn={t}
-                  isDev={isDev}
-                  canMarkCorrect={user?.role === 'owner' || user?.role === 'admin'}
-                />
-              ))
-            )}
+      {onDashboards ? (
+        <main className="main main--scroll">
+          <Dashboards dashboardId={routeDashboardId} user={user} onNavigate={navigate} />
+        </main>
+      ) : (
+        <main className="main">
+          <div className={`messages${turns.length === 0 ? ' messages--empty' : ''}`} ref={messagesRef}>
+            <div className="messages__inner" ref={messagesInnerRef}>
+              {turns.length === 0 ? (
+                <EmptyState sources={sources} onExample={submit} />
+              ) : (
+                turns.map((t, i) => (
+                  <TurnCard
+                    key={t.id}
+                    turn={t}
+                    isDev={isDev}
+                    canMarkCorrect={user?.role === 'owner' || user?.role === 'admin'}
+                    conversationId={conversationId}
+                    messageIndex={i}
+                  />
+                ))
+              )}
+            </div>
           </div>
-        </div>
 
-        <form
-          className="composer"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit(input);
-          }}
-        >
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask a question about your data…"
-            aria-label="Question"
-            autoFocus
-          />
-          <button type="submit" disabled={isStreaming || !input.trim()}>
-            {isStreaming ? 'Working…' : 'Ask'}
-          </button>
-        </form>
-      </main>
+          <form
+            className="composer"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit(input);
+            }}
+          >
+            <input
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="Ask a question about your data…"
+              aria-label="Question"
+              autoFocus
+            />
+            <button type="submit" disabled={isStreaming || !input.trim()}>
+              {isStreaming ? 'Working…' : 'Ask'}
+            </button>
+          </form>
+        </main>
+      )}
     </div>
   );
 }

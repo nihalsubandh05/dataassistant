@@ -1,21 +1,27 @@
 import {
   countSchemaChunks,
   deleteDataSource,
+  deleteMetric,
   getDataSource,
   getSchemaChunksDetail,
   listDataSources,
+  listMetrics,
   updateDataSource,
   upsertDataSource,
+  upsertMetric,
   type AccessScope,
   type DataSourceRow,
+  type MetricRow,
 } from '@ttsr/db';
 import {
   CreateSourceRequestSchema,
   ListSourcesResponseSchema,
+  MetricsResponseSchema,
   ReindexParamsSchema,
   ReindexResponseSchema,
   SchemaDetailResponseSchema,
   UpdateSourceRequestSchema,
+  UpsertMetricRequestSchema,
 } from '@ttsr/shared';
 import express, { Router } from 'express';
 import { randomUUID } from 'node:crypto';
@@ -55,6 +61,7 @@ function toApiSource(row: DataSourceRow, indexedChunks: number) {
     instructions: row.instructions,
     connectionSummary: maskConnectionUrl(row.connectionUrl),
     accessScope: row.accessScope,
+    visibility: row.visibility,
     indexedChunks,
     lastIndexedAt: row.lastIndexedAt ? row.lastIndexedAt.toISOString() : null,
   };
@@ -82,6 +89,7 @@ sourcesRouter.post('/sources/test', requireAdmin, async (req, res, next) => {
       description: null,
       instructions: null,
       accessScope: null,
+      visibility: 'everyone',
       connectionUrl: connectionUrlFor(plugin.id, parsed.data.config),
       lastIndexedAt: null,
     };
@@ -304,11 +312,13 @@ sourcesRouter.patch('/sources/:id', requireAdmin, async (req, res, next) => {
       currency?: string;
       instructions?: string | null;
       accessScope?: AccessScope | null;
+      visibility?: 'everyone' | 'admins';
     } = {};
     if (parsed.data.name !== undefined) fields.name = parsed.data.name;
     if (parsed.data.currency !== undefined) fields.currency = parsed.data.currency;
     if (parsed.data.instructions !== undefined) fields.instructions = parsed.data.instructions.trim() || null;
     if (parsed.data.accessScope !== undefined) fields.accessScope = parsed.data.accessScope as AccessScope | null;
+    if (parsed.data.visibility !== undefined) fields.visibility = parsed.data.visibility;
     const updated = await updateDataSource(appPool, id, await activeOrgId(req), fields);
     if (!updated) {
       res.status(404).json({ error: 'Data source not found' });
@@ -320,10 +330,12 @@ sourcesRouter.patch('/sources/:id', requireAdmin, async (req, res, next) => {
   }
 });
 
-/** GET /api/sources — list the current org's data sources with index status. */
+/** GET /api/sources — list the current org's data sources with index status.
+ *  Non-admin members never see 'admins'-only sources. */
 sourcesRouter.get('/sources', async (req, res, next) => {
   try {
-    const rows = await listDataSources(appPool, await activeOrgId(req));
+    const all = await listDataSources(appPool, await activeOrgId(req));
+    const rows = req.auth?.role === 'member' ? all.filter((s) => s.visibility !== 'admins') : all;
     const withCounts = await Promise.all(
       rows.map(async (s) => toApiSource(s, await countSchemaChunks(appPool, s.id))),
     );
@@ -357,6 +369,86 @@ sourcesRouter.post('/sources/:id/reindex', requireAdmin, async (req, res, next) 
         tookMs: result.tookMs,
       }),
     );
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Shape a MetricRow into the API response. */
+function toApiMetric(row: MetricRow) {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    definition: row.definition,
+    createdByEmail: row.createdByEmail,
+    createdAt: typeof row.createdAt === 'string' ? row.createdAt : new Date(row.createdAt).toISOString(),
+  };
+}
+
+/** GET /api/sources/:id/metrics — the metrics defined for this source. */
+sourcesRouter.get('/sources/:id/metrics', async (req, res, next) => {
+  try {
+    const id = req.params.id ?? '';
+    const source = await getDataSource(appPool, id, await activeOrgId(req));
+    if (!source) {
+      res.status(404).json({ error: 'Data source not found' });
+      return;
+    }
+    const metrics = await listMetrics(appPool, id);
+    res.json(MetricsResponseSchema.parse({ metrics: metrics.map(toApiMetric) }));
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** PUT /api/sources/:id/metrics — create or replace a metric (unique per name). */
+sourcesRouter.put('/sources/:id/metrics', requireAdmin, async (req, res, next) => {
+  try {
+    const parsed = UpsertMetricRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid request', details: parsed.error.flatten() });
+      return;
+    }
+    const id = req.params.id ?? '';
+    const source = await getDataSource(appPool, id, await activeOrgId(req));
+    if (!source) {
+      res.status(404).json({ error: 'Data source not found' });
+      return;
+    }
+    const metric = await upsertMetric(appPool, {
+      sourceId: id,
+      name: parsed.data.name,
+      description: parsed.data.description?.trim() || null,
+      definition: parsed.data.definition,
+      createdByEmail: req.auth?.email ?? null,
+    });
+    res.status(201).json({ metric: toApiMetric(metric) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** DELETE /api/sources/:id/metrics/:metricId — remove a metric. */
+sourcesRouter.delete('/sources/:id/metrics/:metricId', requireAdmin, async (req, res, next) => {
+  try {
+    const id = req.params.id ?? '';
+    const metricId = Number(req.params.metricId);
+    if (!Number.isInteger(metricId)) {
+      res.status(400).json({ error: 'Invalid metric id' });
+      return;
+    }
+    const source = await getDataSource(appPool, id, await activeOrgId(req));
+    if (!source) {
+      res.status(404).json({ error: 'Data source not found' });
+      return;
+    }
+    const removed = await deleteMetric(appPool, id, metricId);
+    if (!removed) {
+      res.status(404).json({ error: 'Metric not found' });
+      return;
+    }
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }

@@ -10,6 +10,8 @@ interface Props {
   onDeleteConversation: (id: string) => void;
   onLogout: () => void;
   onOpenSettings: () => void;
+  onOpenDashboards: () => void;
+  onDashboards: boolean;
 }
 
 export function Sidebar({
@@ -22,6 +24,8 @@ export function Sidebar({
   onDeleteConversation,
   onLogout,
   onOpenSettings,
+  onOpenDashboards,
+  onDashboards,
 }: Props) {
   return (
     <aside className="sidebar">
@@ -37,6 +41,14 @@ export function Sidebar({
 
       <button type="button" className="new-chat" onClick={onNewChat}>
         <span aria-hidden>＋</span> New chat
+      </button>
+
+      <button
+        type="button"
+        className={`nav-link ${onDashboards ? 'is-active' : ''}`}
+        onClick={onOpenDashboards}
+      >
+        <span aria-hidden>▦</span> Dashboards
       </button>
 
       <div className="panel panel--history">

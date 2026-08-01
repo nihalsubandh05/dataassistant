@@ -9,14 +9,29 @@ import type {
   ConversationSummary,
   CreateSourceRequest,
   DataSource,
+  AddTileRequest,
+  CreateDashboardRequest,
+  DashboardDetail,
+  DashboardsResponse,
+  DashboardSummary,
   ListSourcesResponse,
   Member,
+  Metric,
+  MetricsResponse,
   OrgSummary,
+  PinTileRequest,
   ReindexResponse,
   Row,
   SchemaDetailResponse,
   StreamEvent,
+  Tile,
+  TileData,
+  TileMessage,
+  UpdateDashboardRequest,
   UpdateSourceRequest,
+  UpdateTileRequest,
+  UpsertMetricRequest,
+  UsageStats,
   User,
   UserRole,
 } from '@ttsr/shared';
@@ -68,6 +83,18 @@ export async function listMembers(): Promise<Member[]> {
   const res = await fetch(`${API_BASE}/api/auth/members`, withCreds);
   if (!res.ok) throw new Error(`Failed to load members (${res.status})`);
   return ((await res.json()) as { members: Member[] }).members;
+}
+/** Set a member's row-security attributes (admin-only). */
+export async function updateUserAttributes(userId: string, attributes: Record<string, string>): Promise<Record<string, string>> {
+  const res = await fetch(`${API_BASE}/api/auth/users/${encodeURIComponent(userId)}/attributes`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ attributes }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { attributes?: Record<string, string>; error?: string };
+  if (!res.ok) throw new Error(data.error ?? `Failed to save attributes (${res.status})`);
+  return data.attributes ?? {};
 }
 export function inviteMember(email: string, role: UserRole) {
   return post<{ invitation: { email: string; role: UserRole }; inviteUrl: string }>('/api/auth/invitations', {
@@ -164,6 +191,87 @@ export async function deleteSource(id: string): Promise<void> {
   if (!res.ok) throw new Error(`Failed to remove source (${res.status})`);
 }
 
+// ------------------------------------------------------------------- metrics
+/** Admin-defined definitions of a concept (e.g. "revenue") for one source. */
+export async function listMetrics(sourceId: string): Promise<Metric[]> {
+  const res = await fetch(`${API_BASE}/api/sources/${encodeURIComponent(sourceId)}/metrics`, withCreds);
+  if (!res.ok) throw new Error(`Failed to load metrics (${res.status})`);
+  return ((await res.json()) as MetricsResponse).metrics;
+}
+export async function saveMetric(sourceId: string, input: UpsertMetricRequest): Promise<Metric> {
+  const res = await fetch(`${API_BASE}/api/sources/${encodeURIComponent(sourceId)}/metrics`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as { metric?: Metric; error?: string };
+  if (!res.ok || !data.metric) throw new Error(data.error ?? `Failed to save metric (${res.status})`);
+  return data.metric;
+}
+export async function deleteMetric(sourceId: string, metricId: number): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/api/sources/${encodeURIComponent(sourceId)}/metrics/${metricId}`,
+    { method: 'DELETE', credentials: 'include' },
+  );
+  if (!res.ok) throw new Error(`Failed to remove metric (${res.status})`);
+}
+
+// ---------------------------------------------------------------- dashboards
+async function req<T>(path: string, method: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method,
+    credentials: 'include',
+    ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) throw new Error((data.error as string) ?? `Request failed (${res.status})`);
+  return data as T;
+}
+
+export async function listDashboards(): Promise<DashboardSummary[]> {
+  return (await req<DashboardsResponse>('/api/dashboards', 'GET')).dashboards;
+}
+export async function getDashboard(id: number): Promise<DashboardDetail> {
+  return req<DashboardDetail>(`/api/dashboards/${id}`, 'GET');
+}
+export async function createDashboard(input: CreateDashboardRequest): Promise<DashboardSummary> {
+  return (await req<{ dashboard: DashboardSummary }>('/api/dashboards', 'POST', input)).dashboard;
+}
+export async function updateDashboard(id: number, input: UpdateDashboardRequest): Promise<DashboardSummary> {
+  return (await req<{ dashboard: DashboardSummary }>(`/api/dashboards/${id}`, 'PATCH', input)).dashboard;
+}
+export async function deleteDashboard(id: number): Promise<void> {
+  await req(`/api/dashboards/${id}`, 'DELETE');
+}
+export async function addTile(dashboardId: number, input: AddTileRequest): Promise<{ tile: Tile; data: TileData }> {
+  return req(`/api/dashboards/${dashboardId}/tiles`, 'POST', input);
+}
+export async function pinTile(dashboardId: number, input: PinTileRequest): Promise<{ tile: Tile; data: TileData }> {
+  return req(`/api/dashboards/${dashboardId}/tiles/pin`, 'POST', input);
+}
+export async function updateTile(dashboardId: number, tileId: number, input: UpdateTileRequest): Promise<Tile> {
+  return (await req<{ tile: Tile }>(`/api/dashboards/${dashboardId}/tiles/${tileId}`, 'PATCH', input)).tile;
+}
+export async function deleteTile(dashboardId: number, tileId: number): Promise<void> {
+  await req(`/api/dashboards/${dashboardId}/tiles/${tileId}`, 'DELETE');
+}
+/** Refresh a tile: re-run its frozen query under the viewer's scope (no LLM). */
+export async function runTile(dashboardId: number, tileId: number): Promise<TileData> {
+  return req<TileData>(`/api/dashboards/${dashboardId}/tiles/${tileId}/run`, 'POST', {});
+}
+export async function getTileMessages(dashboardId: number, tileId: number): Promise<TileMessage[]> {
+  return (await req<{ messages: TileMessage[] }>(`/api/dashboards/${dashboardId}/tiles/${tileId}/messages`, 'GET')).messages;
+}
+/** Refine a tile conversationally; may change its query/result. */
+export async function tileChat(
+  dashboardId: number,
+  tileId: number,
+  message: string,
+): Promise<{ tile: Tile; data: TileData | null; reply: string; changed: boolean }> {
+  return req(`/api/dashboards/${dashboardId}/tiles/${tileId}/chat`, 'POST', { message });
+}
+
 // ------------------------------------------------------------- conversations
 export async function listConversations(): Promise<ConversationSummary[]> {
   const res = await fetch(`${API_BASE}/api/conversations`, withCreds);
@@ -210,6 +318,13 @@ export async function listAudit(): Promise<AuditEntry[]> {
   if (!res.ok) throw new Error(`Failed to load audit log (${res.status})`);
   return ((await res.json()) as { entries: AuditEntry[] }).entries;
 }
+export async function fetchUsageStats(days = 30): Promise<UsageStats> {
+  const res = await fetch(`${API_BASE}/api/audit/stats?days=${days}`, withCreds);
+  if (!res.ok) throw new Error(`Failed to load usage (${res.status})`);
+  return (await res.json()) as UsageStats;
+}
+/** Same-origin download URL for the audit CSV (cookie auth applies). */
+export const auditCsvUrl = `${API_BASE}/api/audit/export.csv`;
 
 // ------------------------------------------------------------------- accuracy
 export async function markCorrect(input: CreateEvalRequest): Promise<void> {

@@ -10,6 +10,17 @@ export interface AccessScope {
   tables?: string[];
   /** Column names members may NOT query (name-based, fail-closed). */
   deniedColumns?: string[];
+  /** Row-level security rules: for a member, rows of `table` are filtered to
+   *  `column` = the value of the member's `attribute` (e.g. region). Enforced by
+   *  rewriting the query; a member missing the attribute is denied (fail-closed). */
+  rowRules?: RowRule[];
+}
+
+/** One row-level security rule tying a table's column to a user attribute. */
+export interface RowRule {
+  table: string;
+  column: string;
+  attribute: string;
 }
 
 export interface DataSourceRow {
@@ -28,10 +39,14 @@ export interface DataSourceRow {
   instructions: string | null;
   /** Governed access scope for non-admin members (null = full access). */
   accessScope: AccessScope | null;
+  /** Who can see/query this source: 'everyone' (default) or 'admins' only. */
+  visibility: SourceVisibility;
   /** Read-only connection URL/URI to the target database. */
   connectionUrl: string;
   lastIndexedAt: Date | null;
 }
+
+export type SourceVisibility = 'everyone' | 'admins';
 
 export interface ColumnInfo {
   name: string;

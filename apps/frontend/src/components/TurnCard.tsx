@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { downloadXlsx, markCorrect } from '../api.js';
+import { createDashboard, downloadXlsx, listDashboards, markCorrect, pinTile } from '../api.js';
+import type { DashboardSummary } from '@ttsr/shared';
 import { downloadChartPng } from '../chartExport.js';
 import { downloadCsv } from '../csv.js';
 import { formatCost, formatMs } from '../format.js';
@@ -59,14 +60,95 @@ function MetaFooter({ turn, isDev }: { turn: Turn; isDev: boolean }) {
   );
 }
 
+/** Pin a data answer to a dashboard: pick an existing board or make a new one. */
+function PinToDashboard({ conversationId, messageIndex }: { conversationId: string; messageIndex: number }) {
+  const [open, setOpen] = useState(false);
+  const [dashboards, setDashboards] = useState<DashboardSummary[] | null>(null);
+  const [state, setState] = useState<'idle' | 'pinning' | 'pinned'>('idle');
+  const [error, setError] = useState('');
+
+  const toggle = async () => {
+    if (open) { setOpen(false); return; }
+    setOpen(true);
+    setError('');
+    if (dashboards === null) {
+      try {
+        setDashboards(await listDashboards());
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    }
+  };
+
+  const pin = async (dashboardId: number) => {
+    setState('pinning');
+    setError('');
+    try {
+      await pinTile(dashboardId, { conversationId, messageIndex });
+      setState('pinned');
+      setOpen(false);
+    } catch (e) {
+      setError((e as Error).message);
+      setState('idle');
+    }
+  };
+
+  const pinToNew = async () => {
+    const name = window.prompt('New dashboard name');
+    if (!name?.trim()) return;
+    setState('pinning');
+    try {
+      const d = await createDashboard({ title: name.trim() });
+      await pinTile(d.id, { conversationId, messageIndex });
+      setState('pinned');
+      setOpen(false);
+    } catch (e) {
+      setError((e as Error).message);
+      setState('idle');
+    }
+  };
+
+  if (state === 'pinned') return <span className="viz-button viz-button--done">✓ Pinned</span>;
+
+  return (
+    <span className="pin-wrap">
+      <button type="button" className="viz-button" onClick={toggle} disabled={state === 'pinning'}>
+        📌 {state === 'pinning' ? 'Pinning…' : 'Pin to dashboard'}
+      </button>
+      {open && (
+        <div className="pin-menu" role="menu">
+          {error && <div className="pin-menu__error">{error}</div>}
+          {dashboards === null ? (
+            <div className="pin-menu__item muted">Loading…</div>
+          ) : (
+            dashboards.map((d) => (
+              <button key={d.id} type="button" className="pin-menu__item" onClick={() => pin(d.id)}>
+                {d.title}
+                {d.visibility === 'org' && <span className="tag tag--beta">Shared</span>}
+              </button>
+            ))
+          )}
+          <button type="button" className="pin-menu__item pin-menu__item--new" onClick={pinToNew}>
+            ＋ New dashboard…
+          </button>
+        </div>
+      )}
+    </span>
+  );
+}
+
 export function TurnCard({
   turn,
   isDev,
   canMarkCorrect = false,
+  conversationId,
+  messageIndex,
 }: {
   turn: Turn;
   isDev: boolean;
   canMarkCorrect?: boolean;
+  conversationId?: string | null;
+  messageIndex?: number;
 }) {
   const [userWantsChart, setUserWantsChart] = useState(false);
   const [showData, setShowData] = useState(false);
@@ -187,6 +269,14 @@ export function TurnCard({
                 {marked === 'saved' ? '✓ Saved to tests' : marked === 'saving' ? 'Saving…' : '✓ Mark correct'}
               </button>
             )}
+            {/* Pin to a dashboard — only single-source data answers can be pinned. */}
+            {turn.status === 'done' &&
+              conversationId &&
+              messageIndex !== undefined &&
+              turn.engine !== 'multi' &&
+              turn.engine !== 'documents' && (
+                <PinToDashboard conversationId={conversationId} messageIndex={messageIndex} />
+              )}
           </div>
         )}
 

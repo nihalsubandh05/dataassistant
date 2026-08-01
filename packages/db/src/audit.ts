@@ -77,6 +77,74 @@ interface AuditRow {
 }
 
 /** Recent audit entries for an org, newest first. */
+/** Aggregate usage over a recent window for the admin analytics view. */
+export interface UsageStats {
+  days: number;
+  totals: {
+    total: number;
+    answered: number;
+    blocked: number;
+    errored: number;
+    chat: number;
+    costUsd: number;
+    avgLatencyMs: number;
+  };
+  byUser: Array<{ userEmail: string | null; count: number; costUsd: number }>;
+  bySource: Array<{ sourceName: string; count: number }>;
+  byDay: Array<{ day: string; count: number }>;
+}
+
+export async function auditStats(pool: pg.Pool, orgId: string, days = 30): Promise<UsageStats> {
+  const window = `now() - ($2 || ' days')::interval`;
+  const [totals, byUser, bySource, byDay] = await Promise.all([
+    pool.query<{ total: string; answered: string; blocked: string; errored: string; chat: string; cost: string; avg_latency: string }>(
+      `SELECT count(*) total,
+              count(*) FILTER (WHERE decision = 'answered') answered,
+              count(*) FILTER (WHERE decision = 'blocked')  blocked,
+              count(*) FILTER (WHERE decision = 'error')    errored,
+              count(*) FILTER (WHERE decision = 'chat')     chat,
+              COALESCE(sum(cost_usd), 0) cost,
+              COALESCE(avg(latency_ms), 0) avg_latency
+         FROM audit_log WHERE org_id = $1::bigint AND created_at >= ${window}`,
+      [orgId, days],
+    ),
+    pool.query<{ user_email: string | null; n: string; cost: string }>(
+      `SELECT user_email, count(*) n, COALESCE(sum(cost_usd), 0) cost
+         FROM audit_log WHERE org_id = $1::bigint AND created_at >= ${window}
+        GROUP BY user_email ORDER BY n DESC LIMIT 10`,
+      [orgId, days],
+    ),
+    pool.query<{ source_name: string; n: string }>(
+      `SELECT source_name, count(*) n
+         FROM audit_log WHERE org_id = $1::bigint AND created_at >= ${window} AND source_name IS NOT NULL
+        GROUP BY source_name ORDER BY n DESC LIMIT 10`,
+      [orgId, days],
+    ),
+    pool.query<{ bucket: string; n: string }>(
+      `SELECT to_char(date_trunc('day', created_at), 'YYYY-MM-DD') AS bucket, count(*) AS n
+         FROM audit_log WHERE org_id = $1::bigint AND created_at >= ${window}
+        GROUP BY bucket ORDER BY bucket`,
+      [orgId, days],
+    ),
+  ]);
+  const t = totals.rows[0]!;
+  return {
+    days,
+    totals: {
+      total: Number(t.total),
+      answered: Number(t.answered),
+      blocked: Number(t.blocked),
+      errored: Number(t.errored),
+      chat: Number(t.chat),
+      costUsd: Number(t.cost),
+      avgLatencyMs: Math.round(Number(t.avg_latency)),
+    },
+    byUser: byUser.rows.map((r) => ({ userEmail: r.user_email, count: Number(r.n), costUsd: Number(r.cost) })),
+    bySource: bySource.rows.map((r) => ({ sourceName: r.source_name, count: Number(r.n) })),
+    byDay: byDay.rows.map((r) => ({ day: r.bucket, count: Number(r.n) })),
+  };
+}
+
 export async function listAudit(pool: pg.Pool, orgId: string, limit = 200): Promise<AuditEntry[]> {
   const { rows } = await pool.query<AuditRow>(
     `SELECT id::text, created_at, user_email, question, source_name, engine, generated_query,
