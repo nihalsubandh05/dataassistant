@@ -10,3 +10,5 @@ export * from './conversations.js';
 export * from './audit.js';
 export * from './evals.js';
 export * from './documents.js';
+export * from './metrics.js';
+export * from './dashboards.js';

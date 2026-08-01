@@ -19,6 +19,7 @@ export interface OrgMember {
   email: string;
   name: string | null;
   role: UserRole;
+  attributes: Record<string, string>;
   createdAt: string;
 }
 
@@ -108,9 +109,10 @@ export async function listMembers(pool: pg.Pool, orgId: string): Promise<OrgMemb
     email: string;
     name: string | null;
     role: string;
+    attributes: Record<string, string> | null;
     created_at: Date;
   }>(
-    `SELECT u.id::text AS user_id, u.email, u.name, m.role, m.created_at
+    `SELECT u.id::text AS user_id, u.email, u.name, m.role, u.attributes, m.created_at
        FROM org_members m JOIN users u ON u.id = m.user_id
       WHERE m.org_id = $1::bigint
       ORDER BY m.created_at`,
@@ -121,6 +123,7 @@ export async function listMembers(pool: pg.Pool, orgId: string): Promise<OrgMemb
     email: r.email,
     name: r.name,
     role: asRole(r.role),
+    attributes: r.attributes ?? {},
     createdAt: r.created_at.toISOString(),
   }));
 }

@@ -255,6 +255,85 @@ export async function runMigrations(
         CREATE INDEX IF NOT EXISTS idx_document_chunks_embedding
           ON document_chunks USING hnsw (embedding vector_cosine_ops);`,
     },
+    {
+      // Semantic layer: admin-defined metric definitions per source. Injected
+      // into query generation as authoritative definitions so the same concept
+      // ("revenue") is computed the same way every time — consistent, explainable.
+      id: '018_metrics',
+      sql: `
+        CREATE TABLE IF NOT EXISTS metrics (
+          id               BIGSERIAL PRIMARY KEY,
+          source_id        TEXT NOT NULL REFERENCES data_sources(id) ON DELETE CASCADE,
+          name             TEXT NOT NULL,
+          description      TEXT,
+          definition       TEXT NOT NULL,
+          created_by_email TEXT,
+          created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+          UNIQUE (source_id, name)
+        );
+        CREATE INDEX IF NOT EXISTS idx_metrics_source ON metrics(source_id);`,
+    },
+    {
+      // Dashboards: a saved grid of tiles, each an at-a-glance answer that
+      // refreshes itself. A tile is a saved mini-conversation — it keeps its
+      // frozen query (re-run cheaply to refresh) plus a chat thread to refine it
+      // ("remove that column", "make it a bar chart"). Visibility is per-owner or
+      // shared org-wide; every refresh still runs under the viewer's own scope.
+      id: '019_dashboards',
+      sql: `
+        CREATE TABLE IF NOT EXISTS dashboards (
+          id            BIGSERIAL PRIMARY KEY,
+          org_id        BIGINT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+          owner_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+          owner_email   TEXT,
+          title         TEXT NOT NULL DEFAULT 'Untitled dashboard',
+          visibility    TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private','org')),
+          position      INT NOT NULL DEFAULT 0,
+          created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+          updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_dashboards_org ON dashboards (org_id, visibility);
+
+        CREATE TABLE IF NOT EXISTS dashboard_tiles (
+          id            BIGSERIAL PRIMARY KEY,
+          dashboard_id  BIGINT NOT NULL REFERENCES dashboards(id) ON DELETE CASCADE,
+          title         TEXT NOT NULL DEFAULT 'Untitled',
+          question      TEXT NOT NULL,
+          source_id     TEXT NOT NULL REFERENCES data_sources(id) ON DELETE CASCADE,
+          engine        TEXT NOT NULL,
+          query         TEXT NOT NULL,
+          presentation  TEXT NOT NULL DEFAULT 'table',
+          vega_spec     TEXT,
+          columns       JSONB,
+          position      INT NOT NULL DEFAULT 0,
+          width         TEXT NOT NULL DEFAULT 'md' CHECK (width IN ('sm','md','lg','xl')),
+          created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+          updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_tiles_dashboard ON dashboard_tiles (dashboard_id, position);
+
+        CREATE TABLE IF NOT EXISTS dashboard_tile_messages (
+          id         BIGSERIAL PRIMARY KEY,
+          tile_id    BIGINT NOT NULL REFERENCES dashboard_tiles(id) ON DELETE CASCADE,
+          role       TEXT NOT NULL CHECK (role IN ('user','assistant')),
+          content    TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_tile_messages_tile ON dashboard_tile_messages (tile_id, id);`,
+    },
+    {
+      // Per-source visibility: who can even SEE a source. 'everyone' (default) or
+      // 'admins' (hidden from non-admin members in listing, routing, and tiles).
+      // A governance dial above the existing table/column access scope.
+      id: '020_source_visibility',
+      sql: `ALTER TABLE data_sources ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'everyone';`,
+    },
+    {
+      // Row-level security: per-user attributes (e.g. {"region":"East"}) that a
+      // source's row policy references to filter which rows a member can see.
+      id: '021_user_attributes',
+      sql: `ALTER TABLE users ADD COLUMN IF NOT EXISTS attributes JSONB NOT NULL DEFAULT '{}'::jsonb;`,
+    },
   ];
 
   const client = await pool.connect();

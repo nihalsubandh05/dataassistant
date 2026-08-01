@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import type { AccessScope, DataSourceRow, RetrievedChunk, SchemaChunkInput } from './types.js';
+import type { AccessScope, DataSourceRow, RetrievedChunk, SchemaChunkInput, SourceVisibility } from './types.js';
 import { toVectorLiteral } from './vector.js';
 
 // ---------------------------------------------------------------------------
@@ -15,6 +15,7 @@ interface DataSourceDbRow {
   description: string | null;
   instructions: string | null;
   access_scope: AccessScope | null;
+  visibility: string;
   connection_url: string;
   last_indexed_at: Date | null;
 }
@@ -29,12 +30,14 @@ function mapDataSource(r: DataSourceDbRow): DataSourceRow {
     description: r.description ?? null,
     instructions: r.instructions ?? null,
     accessScope: r.access_scope ?? null,
+    visibility: (r.visibility === 'admins' ? 'admins' : 'everyone') as SourceVisibility,
     connectionUrl: r.connection_url,
     lastIndexedAt: r.last_indexed_at,
   };
 }
 
-const SELECT_SOURCE = `SELECT id, name, org_id::text AS org_id, engine, currency, description, instructions, access_scope, connection_url, last_indexed_at FROM data_sources`;
+const SOURCE_COLS = `id, name, org_id::text AS org_id, engine, currency, description, instructions, access_scope, visibility, connection_url, last_indexed_at`;
+const SELECT_SOURCE = `SELECT ${SOURCE_COLS} FROM data_sources`;
 
 /** Store the LLM-router description for a source (set during indexing). */
 export async function setSourceDescription(
@@ -85,7 +88,13 @@ export async function updateDataSource(
   pool: pg.Pool,
   id: string,
   orgId: string,
-  fields: { name?: string; currency?: string; instructions?: string | null; accessScope?: AccessScope | null },
+  fields: {
+    name?: string;
+    currency?: string;
+    instructions?: string | null;
+    accessScope?: AccessScope | null;
+    visibility?: SourceVisibility;
+  },
 ): Promise<DataSourceRow | null> {
   const sets: string[] = [];
   const params: unknown[] = [id, orgId];
@@ -105,10 +114,14 @@ export async function updateDataSource(
     params.push(fields.accessScope === null ? null : JSON.stringify(fields.accessScope));
     sets.push(`access_scope = $${params.length}::jsonb`);
   }
+  if (fields.visibility !== undefined) {
+    params.push(fields.visibility);
+    sets.push(`visibility = $${params.length}`);
+  }
   if (sets.length === 0) return getDataSource(pool, id, orgId);
   const { rows } = await pool.query<DataSourceDbRow>(
     `UPDATE data_sources SET ${sets.join(', ')} WHERE id = $1 AND org_id = $2::bigint
-     RETURNING id, name, org_id::text AS org_id, engine, currency, description, instructions, access_scope, connection_url, last_indexed_at`,
+     RETURNING ${SOURCE_COLS}`,
     params,
   );
   return rows[0] ? mapDataSource(rows[0]) : null;

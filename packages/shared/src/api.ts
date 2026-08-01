@@ -72,9 +72,17 @@ export const MemberSchema = z.object({
   email: z.string(),
   name: z.string().nullable(),
   role: UserRoleSchema,
+  /** Row-security attributes (e.g. {region:'East'}) referenced by row policies. */
+  attributes: z.record(z.string(), z.string()).default({}),
   createdAt: z.string(),
 });
 export type Member = z.infer<typeof MemberSchema>;
+
+/** Replace a member's row-security attributes (admin-only). */
+export const UpdateUserAttributesRequestSchema = z.object({
+  attributes: z.record(z.string(), z.string()),
+});
+export type UpdateUserAttributesRequest = z.infer<typeof UpdateUserAttributesRequestSchema>;
 
 /** Direct member creation (legacy admin path; invitations are preferred). */
 export const CreateUserRequestSchema = z.object({
@@ -157,6 +165,24 @@ export const AuditResponseSchema = z.object({
 });
 export type AuditResponse = z.infer<typeof AuditResponseSchema>;
 
+/** Aggregate usage over a recent window — the admin analytics view. */
+export const UsageStatsSchema = z.object({
+  days: z.number(),
+  totals: z.object({
+    total: z.number(),
+    answered: z.number(),
+    blocked: z.number(),
+    errored: z.number(),
+    chat: z.number(),
+    costUsd: z.number(),
+    avgLatencyMs: z.number(),
+  }),
+  byUser: z.array(z.object({ userEmail: z.string().nullable(), count: z.number(), costUsd: z.number() })),
+  bySource: z.array(z.object({ sourceName: z.string(), count: z.number() })),
+  byDay: z.array(z.object({ day: z.string(), count: z.number() })),
+});
+export type UsageStats = z.infer<typeof UsageStatsSchema>;
+
 // ---------------------------------------------------------------------------
 //  Accuracy tests (evals) — /api/evals
 // ---------------------------------------------------------------------------
@@ -214,11 +240,24 @@ export const EngineSchema = z.string();
 export type Engine = z.infer<typeof EngineSchema>;
 
 /** Governed access scope for non-admin members (enforced at validation). */
+export const RowRuleSchema = z.object({
+  table: z.string(),
+  column: z.string(),
+  attribute: z.string(),
+});
+export type RowRule = z.infer<typeof RowRuleSchema>;
+
 export const AccessScopeSchema = z.object({
   tables: z.array(z.string()).optional(),
   deniedColumns: z.array(z.string()).optional(),
+  /** Row-level security: filter a table's rows to the member's attribute value. */
+  rowRules: z.array(RowRuleSchema).optional(),
 });
 export type AccessScope = z.infer<typeof AccessScopeSchema>;
+
+/** Who can see/query a source: 'everyone' or 'admins' only. */
+export const SourceVisibilitySchema = z.enum(['everyone', 'admins']);
+export type SourceVisibility = z.infer<typeof SourceVisibilitySchema>;
 
 export const DataSourceSchema = z.object({
   id: z.string(),
@@ -230,6 +269,8 @@ export const DataSourceSchema = z.object({
   connectionSummary: z.string().nullable(),
   /** Member access scope (null = full access). */
   accessScope: AccessScopeSchema.nullable(),
+  /** Who can see/query this source. */
+  visibility: SourceVisibilitySchema,
   /** Number of schema chunks (tables/collections) currently embedded. */
   indexedChunks: z.number(),
   lastIndexedAt: z.string().nullable(),
@@ -325,8 +366,152 @@ export const UpdateSourceRequestSchema = z.object({
   instructions: z.string().optional(),
   /** Set the governed access scope (null clears it → full access). */
   accessScope: AccessScopeSchema.nullable().optional(),
+  /** Change who can see/query this source. */
+  visibility: SourceVisibilitySchema.optional(),
 });
 export type UpdateSourceRequest = z.infer<typeof UpdateSourceRequestSchema>;
+
+// ---------------------------------------------------------------------------
+//  Metrics — admin-defined, authoritative definitions of a business concept
+//  (e.g. "revenue") for one source, injected into query generation so the same
+//  concept is computed the same way every time.
+// ---------------------------------------------------------------------------
+
+export const MetricSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  description: z.string().nullable(),
+  definition: z.string(),
+  createdByEmail: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type Metric = z.infer<typeof MetricSchema>;
+
+export const MetricsResponseSchema = z.object({ metrics: z.array(MetricSchema) });
+export type MetricsResponse = z.infer<typeof MetricsResponseSchema>;
+
+/** Create or replace a metric (unique per source + name). */
+export const UpsertMetricRequestSchema = z.object({
+  name: z.string().min(1, 'Give the metric a name').max(80),
+  description: z.string().max(300).optional(),
+  definition: z.string().min(1, 'Describe how to compute it').max(2000),
+});
+export type UpsertMetricRequest = z.infer<typeof UpsertMetricRequestSchema>;
+
+// ---------------------------------------------------------------------------
+//  Dashboards — a saved grid of self-refreshing tiles. A tile is a saved
+//  mini-conversation: a frozen query (re-run to refresh) plus a chat thread to
+//  refine it. Visibility is per-owner ('private') or shared org-wide ('org').
+// ---------------------------------------------------------------------------
+
+export const DashboardVisibilitySchema = z.enum(['private', 'org']);
+export type DashboardVisibility = z.infer<typeof DashboardVisibilitySchema>;
+
+export const TileWidthSchema = z.enum(['sm', 'md', 'lg', 'xl']);
+export type TileWidth = z.infer<typeof TileWidthSchema>;
+
+/** How a tile renders: a single KPI 'number', a 'table', a 'chart', or 'text'. */
+export const TilePresentationSchema = z.enum(['number', 'table', 'chart', 'text']);
+export type TilePresentation = z.infer<typeof TilePresentationSchema>;
+
+/** A tile's metadata (no live rows — those come from running/refreshing it). */
+export const TileSchema = z.object({
+  id: z.number(),
+  dashboardId: z.number(),
+  title: z.string(),
+  question: z.string(),
+  sourceId: z.string(),
+  engine: z.string(),
+  presentation: TilePresentationSchema,
+  vegaSpec: z.string().nullable(),
+  columns: z.array(ColumnMetaSchema).nullable(),
+  width: TileWidthSchema,
+  position: z.number(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Tile = z.infer<typeof TileSchema>;
+
+export const DashboardSummarySchema = z.object({
+  id: z.number(),
+  title: z.string(),
+  visibility: DashboardVisibilitySchema,
+  ownerEmail: z.string().nullable(),
+  isOwner: z.boolean(),
+  tileCount: z.number(),
+  updatedAt: z.string(),
+});
+export type DashboardSummary = z.infer<typeof DashboardSummarySchema>;
+
+export const DashboardsResponseSchema = z.object({ dashboards: z.array(DashboardSummarySchema) });
+export type DashboardsResponse = z.infer<typeof DashboardsResponseSchema>;
+
+/** A dashboard with its tiles (metadata only; rows are fetched per tile). */
+export const DashboardDetailSchema = DashboardSummarySchema.extend({
+  tiles: z.array(TileSchema),
+});
+export type DashboardDetail = z.infer<typeof DashboardDetailSchema>;
+
+export const CreateDashboardRequestSchema = z.object({
+  title: z.string().min(1, 'Give the dashboard a name').max(120),
+  visibility: DashboardVisibilitySchema.optional(),
+});
+export type CreateDashboardRequest = z.infer<typeof CreateDashboardRequestSchema>;
+
+export const UpdateDashboardRequestSchema = z.object({
+  title: z.string().min(1).max(120).optional(),
+  visibility: DashboardVisibilitySchema.optional(),
+});
+export type UpdateDashboardRequest = z.infer<typeof UpdateDashboardRequestSchema>;
+
+/** Add a tile by typing a fresh question (the builder path). */
+export const AddTileRequestSchema = z.object({
+  question: z.string().min(1, 'Ask a question').max(1000),
+  title: z.string().max(120).optional(),
+  width: TileWidthSchema.optional(),
+});
+export type AddTileRequest = z.infer<typeof AddTileRequestSchema>;
+
+/** Pin an existing chat answer as a tile (references a stored turn). */
+export const PinTileRequestSchema = z.object({
+  conversationId: z.string(),
+  messageIndex: z.number().int().min(0),
+  title: z.string().max(120).optional(),
+  width: TileWidthSchema.optional(),
+});
+export type PinTileRequest = z.infer<typeof PinTileRequestSchema>;
+
+/** Edit a tile's presentation-only fields (not its query). */
+export const UpdateTileRequestSchema = z.object({
+  title: z.string().min(1).max(120).optional(),
+  width: TileWidthSchema.optional(),
+  position: z.number().int().min(0).optional(),
+});
+export type UpdateTileRequest = z.infer<typeof UpdateTileRequestSchema>;
+
+/** Refine a tile conversationally ("remove that column", "make it a bar chart"). */
+export const TileChatRequestSchema = z.object({
+  message: z.string().min(1, 'Say what to change').max(1000),
+});
+export type TileChatRequest = z.infer<typeof TileChatRequestSchema>;
+
+/** The live result of running/refreshing a tile. */
+export const TileDataSchema = z.object({
+  columns: z.array(ColumnMetaSchema),
+  rows: z.array(RowSchema),
+  vegaSpec: z.string().nullable(),
+  narration: z.string().nullable(),
+});
+export type TileData = z.infer<typeof TileDataSchema>;
+
+/** A tile-chat message (the refine thread). */
+export const TileMessageSchema = z.object({
+  id: z.number(),
+  role: z.enum(['user', 'assistant']),
+  content: z.string(),
+  createdAt: z.string(),
+});
+export type TileMessage = z.infer<typeof TileMessageSchema>;
 
 // ---------------------------------------------------------------------------
 //  Server-Sent Events streamed from POST /api/ask

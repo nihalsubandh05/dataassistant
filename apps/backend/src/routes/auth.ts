@@ -11,6 +11,7 @@ import {
   listMembershipsForUser,
   listPendingInvitations,
   markInvitationAccepted,
+  setUserAttributes,
   type UserRole,
 } from '@ttsr/db';
 import {
@@ -19,6 +20,7 @@ import {
   InviteRequestSchema,
   LoginRequestSchema,
   SignupRequestSchema,
+  UpdateUserAttributesRequestSchema,
 } from '@ttsr/shared';
 import { randomBytes } from 'node:crypto';
 import { Router, type Response } from 'express';
@@ -194,8 +196,30 @@ authRouter.get('/auth/users', requireAdmin, async (req, res, next) => {
   try {
     const members = await listMembers(appPool, await activeOrgId(req));
     res.json({
-      users: members.map((m) => ({ id: m.userId, email: m.email, name: m.name, role: m.role, active: true })),
+      users: members.map((m) => ({
+        id: m.userId,
+        email: m.email,
+        name: m.name,
+        role: m.role,
+        active: true,
+        attributes: m.attributes,
+      })),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** PATCH /api/auth/users/:id/attributes — set a member's row-security attributes. */
+authRouter.patch('/auth/users/:id/attributes', requireAdmin, async (req, res, next) => {
+  try {
+    const parsed = UpdateUserAttributesRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid request', details: parsed.error.flatten() });
+      return;
+    }
+    const attributes = await setUserAttributes(appPool, req.params.id ?? '', parsed.data.attributes);
+    res.json({ attributes });
   } catch (err) {
     next(err);
   }

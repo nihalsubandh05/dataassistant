@@ -29,6 +29,7 @@ const source: DataSourceRow = {
   description: null,
   instructions: null,
   accessScope: null,
+  visibility: 'everyone',
   connectionUrl: `sqlite:${path}`,
   lastIndexedAt: null,
 };

@@ -4,28 +4,36 @@ import type {
   DataSource,
   EvalCase,
   Member,
+  Metric,
   SchemaDetailResponse,
+  UsageStats,
   User,
   UserRole,
 } from '@ttsr/shared';
 import { useEffect, useMemo, useState } from 'react';
 import type { UploadPreviewResult } from '../api.js';
 import {
+  auditCsvUrl,
   createSource,
   deleteEval,
+  deleteMetric,
   deleteSource,
   fetchSources,
+  fetchUsageStats,
   getSourceSchema,
   inviteMember,
   listAudit,
   listConnectors,
   listEvals,
   listMembers,
+  listMetrics,
   previewUpload,
   reindexSource,
   runEvals,
+  saveMetric,
   testSource,
   updateSource,
+  updateUserAttributes,
   uploadSource,
 } from '../api.js';
 
@@ -190,6 +198,101 @@ const DECISION_LABELS: Record<AuditEntry['decision'], string> = {
   error: 'error',
 };
 
+const USAGE_WINDOWS = [7, 30, 90];
+
+function UsageAnalytics() {
+  const [days, setDays] = useState(30);
+  const [stats, setStats] = useState<UsageStats | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setStats(null);
+    fetchUsageStats(days)
+      .then(setStats)
+      .catch((e) => setError((e as Error).message));
+  }, [days]);
+
+  const t = stats?.totals;
+  const answerRate = t && t.total > 0 ? Math.round((t.answered / t.total) * 100) : 0;
+  const maxUser = Math.max(1, ...(stats?.byUser ?? []).map((u) => u.count));
+  const maxDay = Math.max(1, ...(stats?.byDay ?? []).map((d) => d.count));
+
+  return (
+    <div className="settings-section">
+      <div className="settings-section__head">
+        <div>
+          <h3>Usage</h3>
+          <p className="muted">Questions, cost, and who’s asking — over the selected window.</p>
+        </div>
+        <div className="usage-window">
+          {USAGE_WINDOWS.map((d) => (
+            <button
+              key={d}
+              type="button"
+              className={`chip ${days === d ? 'chip--on' : ''}`}
+              onClick={() => setDays(d)}
+            >
+              {d}d
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {error && <div className="settings-error">{error}</div>}
+      {!stats ? (
+        <p className="muted">Loading…</p>
+      ) : t && t.total === 0 ? (
+        <div className="settings-empty">No activity in this window yet.</div>
+      ) : (
+        t && (
+          <>
+            <div className="stat-row">
+              <div className="stat"><span className="stat__value">{t.total.toLocaleString()}</span><span className="stat__label">Questions</span></div>
+              <div className="stat"><span className="stat__value">{answerRate}%</span><span className="stat__label">Answered</span></div>
+              <div className="stat"><span className="stat__value">{t.blocked.toLocaleString()}</span><span className="stat__label">Blocked</span></div>
+              <div className="stat"><span className="stat__value">{(t.avgLatencyMs / 1000).toFixed(1)}s</span><span className="stat__label">Avg latency</span></div>
+              <div className="stat"><span className="stat__value">${t.costUsd.toFixed(2)}</span><span className="stat__label">Total cost</span></div>
+            </div>
+
+            {stats.byDay.length > 1 && (
+              <div className="usage-trend" title="Questions per day">
+                {stats.byDay.map((d) => (
+                  <span key={d.day} className="usage-trend__bar" style={{ height: `${Math.max(4, (d.count / maxDay) * 100)}%` }} title={`${d.day}: ${d.count}`} />
+                ))}
+              </div>
+            )}
+
+            <div className="usage-cols">
+              <div className="usage-list">
+                <h4>Top askers</h4>
+                {stats.byUser.map((u) => (
+                  <div key={u.userEmail ?? 'unknown'} className="usage-bar">
+                    <span className="usage-bar__label" title={u.userEmail ?? 'unknown'}>{u.userEmail ?? 'unknown'}</span>
+                    <span className="usage-bar__track"><span className="usage-bar__fill" style={{ width: `${(u.count / maxUser) * 100}%` }} /></span>
+                    <span className="usage-bar__value">{u.count} · ${u.costUsd.toFixed(2)}</span>
+                  </div>
+                ))}
+              </div>
+              {stats.bySource.length > 0 && (
+                <div className="usage-list">
+                  <h4>Most-queried sources</h4>
+                  {stats.bySource.map((s) => (
+                    <div key={s.sourceName} className="usage-bar">
+                      <span className="usage-bar__label" title={s.sourceName}>{s.sourceName}</span>
+                      <span className="usage-bar__track"><span className="usage-bar__fill" style={{ width: `${(s.count / Math.max(1, stats.bySource[0]!.count)) * 100}%` }} /></span>
+                      <span className="usage-bar__value">{s.count}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )
+      )}
+    </div>
+  );
+}
+
 function AuditPanel() {
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [error, setError] = useState('');
@@ -202,6 +305,8 @@ function AuditPanel() {
   }, []);
 
   return (
+    <>
+    <UsageAnalytics />
     <div className="settings-section">
       <div className="settings-section__head">
         <div>
@@ -211,6 +316,9 @@ function AuditPanel() {
             Read-only: the assistant can never modify your data.
           </p>
         </div>
+        <a className="btn-ghost" href={auditCsvUrl} download>
+          ⬇ Export CSV
+        </a>
       </div>
 
       {error && <div className="settings-error">{error}</div>}
@@ -257,6 +365,7 @@ function AuditPanel() {
         </div>
       )}
     </div>
+    </>
   );
 }
 
@@ -840,6 +949,8 @@ function SourceDetail({
         )}
       </div>
 
+      {source.engine !== 'documents' && <MetricsBlock source={source} />}
+
       <div className="detail-block">
         <div className="detail-block__head">
           <h4>Indexed schema</h4>
@@ -884,6 +995,144 @@ function SourceDetail({
   );
 }
 
+/**
+ * Manage a source's metrics — named, authoritative definitions of a concept
+ * (e.g. "revenue") that the assistant must compute the same way every time.
+ */
+function MetricsBlock({ source }: { source: DataSource }) {
+  const [metrics, setMetrics] = useState<Metric[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [definition, setDefinition] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const load = () => {
+    listMetrics(source.id)
+      .then(setMetrics)
+      .catch((e) => setError((e as Error).message));
+  };
+  useEffect(load, [source.id]);
+
+  const reset = () => {
+    setAdding(false);
+    setName('');
+    setDescription('');
+    setDefinition('');
+    setError('');
+  };
+
+  const save = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await saveMetric(source.id, {
+        name: name.trim(),
+        description: description.trim() || undefined,
+        definition: definition.trim(),
+      });
+      reset();
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (m: Metric) => {
+    if (!window.confirm(`Remove the “${m.name}” metric?`)) return;
+    try {
+      await deleteMetric(source.id, m.id);
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  return (
+    <div className="detail-block">
+      <div className="detail-block__head">
+        <h4>Metrics</h4>
+        {!adding && (
+          <button type="button" className="btn-ghost" onClick={() => setAdding(true)}>
+            Add metric
+          </button>
+        )}
+      </div>
+      <p className="muted">
+        Define a term once — like “revenue” or “active customer” — and the assistant computes it the same
+        way every time it’s asked, instead of guessing.
+      </p>
+
+      {error && <div className="settings-error">{error}</div>}
+
+      {metrics.length === 0 && !adding && (
+        <p className="muted">No metrics yet.</p>
+      )}
+
+      {metrics.map((m) => (
+        <div key={m.id} className="idx-table">
+          <div className="idx-table__head">
+            <span className="idx-table__name">{m.name}</span>
+            <button type="button" className="btn-ghost btn-ghost--danger" onClick={() => remove(m)}>
+              Remove
+            </button>
+          </div>
+          {m.description && <p className="idx-table__desc">{m.description}</p>}
+          <p className="detail-text">{m.definition}</p>
+        </div>
+      ))}
+
+      {adding && (
+        <div className="metric-form">
+          <label className="field">
+            <span>Name</span>
+            <input
+              type="text"
+              value={name}
+              placeholder="revenue"
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>Description (optional)</span>
+            <input
+              type="text"
+              value={description}
+              placeholder="Total sales from order line items"
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>How to compute it</span>
+            <textarea
+              value={definition}
+              rows={4}
+              placeholder="Sum of quantity × unit price across all order items. Do not filter by order status."
+              onChange={(e) => setDefinition(e.target.value)}
+            />
+          </label>
+          <div className="metric-form__actions">
+            <button type="button" className="btn-ghost" onClick={reset} disabled={busy}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={save}
+              disabled={busy || !name.trim() || !definition.trim()}
+            >
+              {busy ? 'Saving…' : 'Save metric'}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function EditSourceForm({
   source,
   onCancel,
@@ -897,6 +1146,10 @@ function EditSourceForm({
   const [instructions, setInstructions] = useState(source.instructions ?? '');
   const [allowedTables, setAllowedTables] = useState((source.accessScope?.tables ?? []).join(', '));
   const [deniedColumns, setDeniedColumns] = useState((source.accessScope?.deniedColumns ?? []).join(', '));
+  const [visibility, setVisibility] = useState<'everyone' | 'admins'>(source.visibility);
+  const [rowRules, setRowRules] = useState<Array<{ table: string; column: string; attribute: string }>>(
+    source.accessScope?.rowRules ?? [],
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -906,6 +1159,9 @@ function EditSourceForm({
       .map((x) => x.trim())
       .filter(Boolean);
 
+  const setRule = (i: number, patch: Partial<{ table: string; column: string; attribute: string }>) =>
+    setRowRules((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -913,11 +1169,18 @@ function EditSourceForm({
     try {
       const tables = parseList(allowedTables);
       const denied = parseList(deniedColumns);
+      const rules = rowRules
+        .map((r) => ({ table: r.table.trim(), column: r.column.trim(), attribute: r.attribute.trim() }))
+        .filter((r) => r.table && r.column && r.attribute);
       const scope =
-        tables.length === 0 && denied.length === 0
+        tables.length === 0 && denied.length === 0 && rules.length === 0
           ? null
-          : { ...(tables.length ? { tables } : {}), ...(denied.length ? { deniedColumns: denied } : {}) };
-      await updateSource(source.id, { name, instructions, accessScope: scope });
+          : {
+              ...(tables.length ? { tables } : {}),
+              ...(denied.length ? { deniedColumns: denied } : {}),
+              ...(rules.length ? { rowRules: rules } : {}),
+            };
+      await updateSource(source.id, { name, instructions, accessScope: scope, visibility });
       onSaved();
     } catch (e2) {
       setError((e2 as Error).message);
@@ -976,6 +1239,16 @@ function EditSourceForm({
           blocked attempts are recorded in the audit log. Owners and admins are unrestricted.
         </p>
         <label className="field">
+          Who can see this source
+          <select value={visibility} onChange={(e) => setVisibility(e.target.value as 'everyone' | 'admins')}>
+            <option value="everyone">Everyone in the org</option>
+            <option value="admins">Admins only</option>
+          </select>
+          <span className="field__help">
+            “Admins only” hides this source from members entirely — they can’t see it, route to it, or pin its tiles.
+          </span>
+        </label>
+        <label className="field">
           Allowed tables <span className="field__optional">— comma-separated; blank = all</span>
           <input
             value={allowedTables}
@@ -991,6 +1264,29 @@ function EditSourceForm({
             placeholder="email, phone, salary, ssn"
           />
         </label>
+
+        <div className="row-rules">
+          <div className="row-rules__head">
+            <span>Row-level security <span className="field__optional">— members see only their rows</span></span>
+            <button type="button" className="btn-ghost btn-ghost--sm" onClick={() => setRowRules((rs) => [...rs, { table: '', column: '', attribute: '' }])}>
+              ＋ Add rule
+            </button>
+          </div>
+          <p className="field__help">
+            For a member, rows of <code>table</code> are filtered to their attribute value — enforced by
+            rewriting the query (fail-closed: a member without the attribute sees nothing). SQL sources only.
+          </p>
+          {rowRules.map((r, i) => (
+            <div key={i} className="row-rule">
+              <input placeholder="table" value={r.table} onChange={(e) => setRule(i, { table: e.target.value })} />
+              <span className="row-rule__dot">.</span>
+              <input placeholder="column" value={r.column} onChange={(e) => setRule(i, { column: e.target.value })} />
+              <span className="row-rule__eq">=</span>
+              <input placeholder="attribute" value={r.attribute} onChange={(e) => setRule(i, { attribute: e.target.value })} />
+              <button type="button" className="tile__btn tile__btn--danger" onClick={() => setRowRules((rs) => rs.filter((_, j) => j !== i))}>✕</button>
+            </div>
+          ))}
+        </div>
       </div>
 
       {error && <div className="settings-error">{error}</div>}
@@ -1090,15 +1386,95 @@ function MembersPanel({ user }: { user: User | null }) {
       <h3>Members</h3>
       <ul className="member-list">
         {members.map((m) => (
-          <li key={m.userId} className="member-list__item">
-            <div>
-              <div className="member-list__name">{m.name || m.email}</div>
-              <div className="muted">{m.email}</div>
-            </div>
-            <span className={`role-pill role-pill--${m.role}`}>{m.role}</span>
-          </li>
+          <MemberRow key={m.userId} member={m} canManage={canManage} />
         ))}
       </ul>
     </div>
+  );
+}
+
+/** One member row, with an admin editor for row-security attributes. */
+function MemberRow({ member, canManage }: { member: Member; canManage: boolean }) {
+  const [attrs, setAttrs] = useState<Array<{ key: string; value: string }>>(
+    Object.entries(member.attributes ?? {}).map(([key, value]) => ({ key, value })),
+  );
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+
+  const setPair = (i: number, patch: Partial<{ key: string; value: string }>) =>
+    setAttrs((a) => a.map((p, j) => (j === i ? { ...p, ...patch } : p)));
+
+  const save = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const obj: Record<string, string> = {};
+      for (const { key, value } of attrs) if (key.trim()) obj[key.trim()] = value;
+      await updateUserAttributes(member.userId, obj);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+      setEditing(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const summary = Object.entries(member.attributes ?? {});
+
+  return (
+    <li className="member-list__item member-list__item--stack">
+      <div className="member-list__top">
+        <div>
+          <div className="member-list__name">{member.name || member.email}</div>
+          <div className="muted">{member.email}</div>
+        </div>
+        <span className={`role-pill role-pill--${member.role}`}>{member.role}</span>
+      </div>
+      {canManage && member.role === 'member' && (
+        <div className="member-attrs">
+          {!editing ? (
+            <div className="member-attrs__view">
+              {summary.length === 0 ? (
+                <span className="muted">No row-security attributes</span>
+              ) : (
+                summary.map(([k, v]) => (
+                  <span key={k} className="attr-chip">{k}: {v}</span>
+                ))
+              )}
+              <button type="button" className="btn-ghost btn-ghost--sm" onClick={() => setEditing(true)}>
+                {summary.length ? 'Edit' : 'Add attributes'}
+              </button>
+            </div>
+          ) : (
+            <div className="member-attrs__edit">
+              <p className="field__help">
+                Attributes like <code>region = East</code> drive row-level security: a source’s row policy
+                filters rows to the member’s value.
+              </p>
+              {attrs.map((p, i) => (
+                <div key={i} className="attr-pair">
+                  <input placeholder="attribute (e.g. region)" value={p.key} onChange={(e) => setPair(i, { key: e.target.value })} />
+                  <span>=</span>
+                  <input placeholder="value (e.g. East)" value={p.value} onChange={(e) => setPair(i, { value: e.target.value })} />
+                  <button type="button" className="tile__btn tile__btn--danger" onClick={() => setAttrs((a) => a.filter((_, j) => j !== i))}>✕</button>
+                </div>
+              ))}
+              <div className="member-attrs__actions">
+                <button type="button" className="btn-ghost btn-ghost--sm" onClick={() => setAttrs((a) => [...a, { key: '', value: '' }])}>＋ Add</button>
+                <span style={{ flex: 1 }} />
+                <button type="button" className="btn-ghost btn-ghost--sm" onClick={() => setEditing(false)} disabled={busy}>Cancel</button>
+                <button type="button" className="btn-primary btn-primary--sm" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+              </div>
+            </div>
+          )}
+          {saved && <span className="attr-saved">✓ Saved</span>}
+          {error && <span className="settings-error">{error}</span>}
+        </div>
+      )}
+    </li>
   );
 }

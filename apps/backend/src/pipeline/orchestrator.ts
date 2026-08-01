@@ -1,4 +1,4 @@
-import { listDataSources, searchDocumentChunks, searchOrgChunks, type DataSourceRow } from '@ttsr/db';
+import { listDataSources, listMetrics, searchDocumentChunks, searchOrgChunks, type DataSourceRow, type MetricRow } from '@ttsr/db';
 import { sumUsage, type TokenUsage } from '@ttsr/llm';
 import {
   QueryResultSchema,
@@ -28,6 +28,7 @@ import { narrate } from './narrate.js';
 import { buildDocumentAnswerMessages, buildNarrationMessages, buildSynthesisMessages } from './prompts.js';
 import { rerankChunks } from './rerank.js';
 import { retrieveSchema } from './retrieve.js';
+import { applyRowSecurity, RowSecurityError } from './rowSecurity.js';
 import { sanitizeRowsForNarration } from './sanitize.js';
 import { PipelineError, type Emit } from './types.js';
 
@@ -39,6 +40,8 @@ export interface RunPipelineOptions {
   sessionId?: string;
   /** True for a non-admin member — applies each source's governed access scope. */
   restricted?: boolean;
+  /** The member's row-security attributes (e.g. {region:'East'}), for row-level policies. */
+  userAttributes?: Record<string, string>;
   /** Skip the query cache (accuracy runs must exercise fresh generation). */
   bypassCache?: boolean;
   emit: Emit;
@@ -49,6 +52,40 @@ interface SourceExecResult {
   columns: ColumnMeta[];
   display: string;
   attempts: number;
+}
+
+const SQL_ENGINES = new Set(['postgres', 'sqlite']);
+
+/**
+ * Enforce a source's row-level security policy on a validated query for a
+ * restricted member: rewrite it so every governed table is filtered to the
+ * member's attribute. Only for SQL engines; a policy denial fails fast as a
+ * validation-stage error (audited as blocked). Returns the query unchanged when
+ * there's nothing to enforce.
+ */
+function enforceRowSecurity(
+  source: DataSourceRow,
+  engine: Engine,
+  query: string,
+  opts: RunPipelineOptions,
+): string {
+  const rules = source.accessScope?.rowRules;
+  if (!opts.restricted || !rules?.length || !SQL_ENGINES.has(engine.kind)) return query;
+  try {
+    return applyRowSecurity(query, rules, opts.userAttributes ?? {});
+  } catch (err) {
+    if (err instanceof RowSecurityError) throw new PipelineError(err.message, 'validation');
+    throw err;
+  }
+}
+
+/** Render admin-defined metrics as authoritative definitions for the generator. */
+function formatMetrics(metrics: MetricRow[]): string {
+  if (metrics.length === 0) return '';
+  const lines = metrics
+    .map((m) => `- ${m.name}${m.description ? ` — ${m.description}` : ''}: ${m.definition}`)
+    .join('\n');
+  return `Defined metrics (authoritative). When the question refers to any of these by name or meaning, compute it EXACTLY as defined — the same tables, joins, and filters — and never improvise a different formula:\n${lines}`;
 }
 
 export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult> {
@@ -147,9 +184,11 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
     }
 
     const baseContext = engine.formatSchemaContext(chunks);
-    const schemaContext = source.instructions
-      ? `Administrator notes about this data source (use for interpretation, not as SQL):\n${source.instructions}\n\n${baseContext}`
-      : baseContext;
+    const notes = source.instructions
+      ? `Administrator notes about this data source (use for interpretation, not as SQL):\n${source.instructions}`
+      : '';
+    const metrics = await listMetrics(appPool, source.id);
+    const schemaContext = [notes, formatMetrics(metrics), baseContext].filter(Boolean).join('\n\n');
     // Governed access scope: for a non-admin member, narrow the table allowlist
     // and collect denied columns from the source's published scope. Enforced in
     // the validator, before any query executes.
@@ -235,11 +274,17 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
         }
       }
 
+      // Row-level security: for a member, rewrite the validated query so every
+      // governed table is filtered to their attribute (fail-closed). SQL engines
+      // only. A denial is a governance decision — thrown here, outside the
+      // self-correct loop, so it fails fast instead of triggering a retry.
+      const executable = enforceRowSecurity(source, engine, validation.query, opts);
+
       try {
         const result = await stage('execution', async () => {
           // Every connector's execution goes through the governor: per-source
           // concurrency + rate caps, a deadline, and a result-size backstop.
-          const r = await governor.run(source.id, () => engine.execute(validation.query));
+          const r = await governor.run(source.id, () => engine.execute(executable));
           return { value: r, detail: `${source.name}: ${r.rowCount} rows`, output: { rowCount: r.rowCount } };
         });
         return { rows: result.rows, columns: result.columns, display: validation.display, attempts: attempt };
@@ -291,7 +336,11 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
     // Condense → embed → retrieve across ALL sources → ONE grounded planner call
     // decides intent, presentation, and which source(s) to draw on (1..N steps).
     const history = await getHistory(opts.sessionId);
-    const orgSources = await listDataSources(appPool, opts.orgId);
+    const allSources = await listDataSources(appPool, opts.orgId);
+    // Per-source visibility: a non-admin member never sees, routes to, or queries
+    // an 'admins'-only source. Enforced here (source list) and on the candidates.
+    const orgSources = opts.restricted ? allSources.filter((s) => s.visibility !== 'admins') : allSources;
+    const visibleSourceIds = new Set(orgSources.map((s) => s.id));
     let isChat: boolean;
     let presentation: 'table' | 'text' | 'chart';
     let download: 'none' | 'csv' | 'excel';
@@ -320,7 +369,10 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
         usageParts.push(emb.usage);
         trace.recordGeneration({ name: 'embed-question', model: emb.model, input: standalone, output: { dimensions: embedding.length }, usage: emb.usage, startTime: embStart, endTime: new Date() });
         if (embedding.length === 0) throw new PipelineError('Failed to embed the question.', 'routing');
-        const candidates = await searchOrgChunks(appPool, opts.orgId, embedding, config.pipeline.routerCandidates);
+        const allCandidates = await searchOrgChunks(appPool, opts.orgId, embedding, config.pipeline.routerCandidates);
+        const candidates = opts.restricted
+          ? allCandidates.filter((c) => visibleSourceIds.has(c.sourceId))
+          : allCandidates;
         const planned = await planQuery(standalone, history, candidates, orgSources);
         if (planned.usage) {
           usageParts.push(planned.usage);

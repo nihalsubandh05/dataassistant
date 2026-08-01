@@ -1,4 +1,4 @@
-import { appendAudit, appendMessage, createConversation, getConversation } from '@ttsr/db';
+import { appendAudit, appendMessage, createConversation, getConversation, getUserAttributes } from '@ttsr/db';
 import { AskRequestSchema, type StreamEvent } from '@ttsr/shared';
 import { Router } from 'express';
 import { logger } from '../logger.js';
@@ -72,12 +72,15 @@ askRouter.post('/ask', async (req, res) => {
   };
 
   try {
+    const restricted = req.auth?.role === 'member';
+    const userAttributes = restricted && uid ? await getUserAttributes(appPool, uid) : {};
     const result = await runPipeline({
       question,
       emit,
       orgId,
       // Non-admin members are subject to each source's governed access scope.
-      restricted: req.auth?.role === 'member',
+      restricted,
+      userAttributes,
       ...(sourceId ? { forcedSourceId: sourceId } : {}),
       ...(convId ? { sessionId: convId } : {}),
     });
