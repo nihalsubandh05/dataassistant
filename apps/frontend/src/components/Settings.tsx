@@ -4,8 +4,10 @@ import type {
   DataSource,
   EvalCase,
   Member,
+  LlmConfig,
   Metric,
   SchemaDetailResponse,
+  SsoConfig,
   UsageStats,
   User,
   UserRole,
@@ -20,7 +22,9 @@ import {
   deleteSource,
   fetchSources,
   fetchUsageStats,
+  getLlmConfig,
   getSourceSchema,
+  getSsoConfig,
   inviteMember,
   listAudit,
   listConnectors,
@@ -30,7 +34,10 @@ import {
   previewUpload,
   reindexSource,
   runEvals,
+  saveLlmConfig,
   saveMetric,
+  saveSsoConfig,
+  testLlm,
   testSource,
   updateSource,
   updateUserAttributes,
@@ -44,13 +51,15 @@ interface Props {
   onSourcesChanged: () => void;
 }
 
-type Tab = 'sources' | 'members' | 'audit' | 'accuracy';
+type Tab = 'sources' | 'members' | 'audit' | 'accuracy' | 'sso' | 'model';
 
 export function Settings({ user, onClose, onSourcesChanged }: Props) {
   const [tab, setTab] = useState<Tab>('sources');
   const tabs: Array<{ id: Tab; label: string }> = [
     { id: 'sources', label: 'Data sources' },
     { id: 'members', label: 'Members' },
+    { id: 'model', label: 'Model' },
+    { id: 'sso', label: 'Single sign-on' },
     { id: 'accuracy', label: 'Accuracy' },
     { id: 'audit', label: 'Audit log' },
   ];
@@ -81,6 +90,8 @@ export function Settings({ user, onClose, onSourcesChanged }: Props) {
         <div className="settings__body">
           {tab === 'sources' && <SourcesPanel onSourcesChanged={onSourcesChanged} />}
           {tab === 'members' && <MembersPanel user={user} />}
+          {tab === 'model' && <LlmPanel />}
+          {tab === 'sso' && <SsoPanel />}
           {tab === 'accuracy' && <AccuracyPanel />}
           {tab === 'audit' && <AuditPanel />}
         </div>
@@ -197,6 +208,252 @@ const DECISION_LABELS: Record<AuditEntry['decision'], string> = {
   blocked: 'blocked',
   error: 'error',
 };
+
+function LlmPanel() {
+  const [cfg, setCfg] = useState<LlmConfig | null>(null);
+  const [baseUrl, setBaseUrl] = useState('');
+  const [chatModel, setChatModel] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState('');
+  const [test, setTest] = useState<{ ok?: boolean; text?: string } | null>(null);
+  const [busy, setBusy] = useState<'save' | 'test' | 'disable' | null>(null);
+
+  const hydrate = (c: LlmConfig) => {
+    setCfg(c);
+    setBaseUrl(c.baseUrl ?? '');
+    setChatModel(c.chatModel ?? '');
+  };
+  useEffect(() => {
+    getLlmConfig().then(hydrate).catch((e) => setError((e as Error).message));
+  }, []);
+
+  const payload = () => ({
+    baseUrl,
+    chatModel,
+    ...(apiKey ? { apiKey } : {}), // blank keeps the stored key
+  });
+
+  const runTest = async () => {
+    setBusy('test');
+    setError('');
+    setTest(null);
+    try {
+      const r = await testLlm(payload());
+      setTest({ ok: r.ok, text: (r.ok ? `Replied: “${r.reply ?? ''}”` : r.error) ?? '' });
+    } catch (e) {
+      setTest({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const save = async (enabled: boolean) => {
+    setBusy(enabled ? 'save' : 'disable');
+    setError('');
+    setSaved('');
+    try {
+      const c = await saveLlmConfig({ enabled, ...payload() });
+      hydrate(c);
+      setApiKey('');
+      setSaved(enabled ? 'Custom model enabled.' : 'Reverted to the default model.');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="settings-section">
+      <div className="settings-section__head">
+        <div>
+          <h3>Model</h3>
+          <p className="muted">
+            By default the assistant uses <code>{cfg?.instanceModel ?? '…'}</code>. Point it at your own model
+            instead — any OpenAI-compatible endpoint (vLLM, Ollama, LiteLLM, Azure OpenAI, or a private model).
+          </p>
+        </div>
+        {cfg?.enabled ? <span className="tag tag--beta">Custom</span> : null}
+      </div>
+
+      {error && <div className="settings-error">{error}</div>}
+
+      <div className="detail-block">
+        <label className="field">
+          Base URL <span className="field__optional">— leave blank for OpenAI</span>
+          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://your-server:8000/v1" />
+        </label>
+        <label className="field">
+          Model name
+          <input value={chatModel} onChange={(e) => setChatModel(e.target.value)} placeholder="llama-3.1-70b-instruct" />
+        </label>
+        <label className="field">
+          API key
+          <input
+            type="password"
+            value={apiKey}
+            onChange={(e) => setApiKey(e.target.value)}
+            placeholder={cfg?.hasKey ? '•••••••• (leave blank to keep)' : 'the endpoint’s key (or a placeholder)'}
+          />
+        </label>
+        <p className="field__help">
+          Embeddings keep using the instance model — switching those needs a re-index, since the vector size is fixed.
+        </p>
+      </div>
+
+      {test && <div className={`test-result ${test.ok ? 'is-ok' : 'is-err'}`}>{test.ok ? '✓ ' : '✗ '}{test.text}</div>}
+      {saved && <div className="test-result is-ok">{saved}</div>}
+
+      <div className="settings-actions">
+        <button type="button" className="btn-ghost" onClick={runTest} disabled={busy !== null}>
+          {busy === 'test' ? 'Testing…' : 'Test connection'}
+        </button>
+        <button type="button" className="btn-primary" onClick={() => save(true)} disabled={busy !== null}>
+          {busy === 'save' ? 'Saving…' : cfg?.enabled ? 'Save & keep custom' : 'Save & use custom model'}
+        </button>
+        {cfg?.enabled && (
+          <button type="button" className="btn-ghost" onClick={() => save(false)} disabled={busy !== null}>
+            Use default model
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SsoPanel() {
+  const [config, setConfig] = useState<SsoConfig | null>(null);
+  const [domain, setDomain] = useState('');
+  const [issuer, setIssuer] = useState('');
+  const [clientId, setClientId] = useState('');
+  const [clientSecret, setClientSecret] = useState('');
+  const [defaultRole, setDefaultRole] = useState<UserRole>('member');
+  const [enforced, setEnforced] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const hydrate = (c: SsoConfig) => {
+    setConfig(c);
+    setDomain(c.domain ?? '');
+    setIssuer(c.issuer ?? '');
+    setClientId(c.clientId ?? '');
+    setDefaultRole(c.defaultRole);
+    setEnforced(c.enforced);
+  };
+  useEffect(() => {
+    getSsoConfig().then(hydrate).catch((e) => setError((e as Error).message));
+  }, []);
+
+  const redirectUri = `${window.location.origin}/api/auth/sso/callback`;
+
+  const save = async (enabled: boolean) => {
+    setBusy(true);
+    setError('');
+    setSaved('');
+    try {
+      const c = await saveSsoConfig({
+        enabled,
+        enforced,
+        domain,
+        issuer,
+        clientId,
+        defaultRole,
+        // Only send the secret if the admin typed a new one; blank keeps the stored value.
+        ...(clientSecret ? { clientSecret } : {}),
+      });
+      hydrate(c);
+      setClientSecret('');
+      setSaved(enabled ? 'SSO enabled.' : 'Saved.');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const disable = () => save(false);
+
+  return (
+    <div className="settings-section">
+      <div className="settings-section__head">
+        <div>
+          <h3>Single sign-on (OIDC)</h3>
+          <p className="muted">
+            Let your team sign in with your identity provider (Okta, Azure AD, Google Workspace, or any OIDC).
+            Email + password keeps working unless you enforce SSO.
+          </p>
+        </div>
+        {config?.enabled ? <span className="tag tag--beta">Enabled</span> : null}
+      </div>
+
+      {error && <div className="settings-error">{error}</div>}
+
+      <div className="detail-block">
+        <h4>1. Register this app in your identity provider</h4>
+        <p className="field__help">
+          Create an OIDC/OAuth app in your IdP and set its redirect URI to:
+        </p>
+        <div className="conn-readout__row">
+          <code>{redirectUri}</code>
+          <button type="button" className="btn-ghost btn-ghost--sm" onClick={() => void navigator.clipboard?.writeText(redirectUri)}>
+            Copy
+          </button>
+        </div>
+        <p className="field__help">Your IdP will give you an Issuer URL, a Client ID, and a Client secret.</p>
+      </div>
+
+      <div className="detail-block">
+        <h4>2. Enter the details</h4>
+        <label className="field">
+          Email domain <span className="field__optional">— routes these users to this workspace</span>
+          <input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="yourcompany.com" />
+        </label>
+        <label className="field">
+          Issuer URL
+          <input value={issuer} onChange={(e) => setIssuer(e.target.value)} placeholder="https://accounts.google.com" />
+        </label>
+        <label className="field">
+          Client ID
+          <input value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="…apps.googleusercontent.com" />
+        </label>
+        <label className="field">
+          Client secret
+          <input
+            type="password"
+            value={clientSecret}
+            onChange={(e) => setClientSecret(e.target.value)}
+            placeholder={config?.hasSecret ? '•••••••• (leave blank to keep)' : 'paste the secret'}
+          />
+        </label>
+        <label className="field">
+          Default role for new members
+          <select value={defaultRole} onChange={(e) => setDefaultRole(e.target.value as UserRole)}>
+            <option value="member">member</option>
+            <option value="admin">admin</option>
+          </select>
+        </label>
+        <label className="field field--check">
+          <input type="checkbox" checked={enforced} onChange={(e) => setEnforced(e.target.checked)} />
+          <span>Require SSO — disable password login for this domain</span>
+        </label>
+      </div>
+
+      {saved && <div className="test-result is-ok">{saved}</div>}
+      <div className="settings-actions">
+        <button type="button" className="btn-primary" onClick={() => save(true)} disabled={busy}>
+          {busy ? 'Saving…' : config?.enabled ? 'Save & keep enabled' : 'Save & enable SSO'}
+        </button>
+        {config?.enabled && (
+          <button type="button" className="btn-ghost" onClick={disable} disabled={busy}>
+            Disable SSO
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 const USAGE_WINDOWS = [7, 30, 90];
 

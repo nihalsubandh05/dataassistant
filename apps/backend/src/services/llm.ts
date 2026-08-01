@@ -11,6 +11,7 @@ import {
   type LLMProvider,
   type OnDelta,
 } from '@ttsr/llm';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
@@ -83,10 +84,68 @@ class CachingLLMProvider implements LLMProvider {
   }
 }
 
-/** The process LLM provider (LangChain by default), wrapped with the Redis cache. */
-export const llm: LLMProvider = new CachingLLMProvider(base, config.pipeline.cacheTtlSeconds);
+/** The instance-default provider (from env), wrapped with the Redis cache. */
+const cachedBase: LLMProvider = new CachingLLMProvider(base, config.pipeline.cacheTtlSeconds);
+
+// --- Per-org "bring your own LLM": a request-scoped CHAT-model override -------
+// Embeddings always use the instance provider (the pgvector dimension is fixed).
+export interface ChatOverride {
+  apiKey: string;
+  chatModel: string;
+  baseURL?: string;
+}
+const chatCtx = new AsyncLocalStorage<ChatOverride | undefined>();
+const overrideProviders = new Map<string, LLMProvider>();
+
+/** Set the chat override for the current request's async context (or clear it). */
+export function useOrgLlm(override: ChatOverride | undefined): void {
+  chatCtx.enterWith(override);
+}
+
+function effectiveChatConfig(): LangChainProviderConfig {
+  const o = chatCtx.getStore();
+  if (!o) return lcConfig;
+  const cfg: LangChainProviderConfig = { ...lcConfig, apiKey: o.apiKey, chatModel: o.chatModel };
+  // An override with no baseURL means the plain OpenAI endpoint — don't inherit
+  // the instance's baseURL (which may point at a different provider).
+  if (o.baseURL) cfg.baseURL = o.baseURL;
+  else delete cfg.baseURL;
+  return cfg;
+}
+
+/** The provider used for CHAT in the current context — override if set, else default. */
+function chatProvider(): LLMProvider {
+  const o = chatCtx.getStore();
+  if (!o) return cachedBase;
+  const key = hashKey(o);
+  let p = overrideProviders.get(key);
+  if (!p) {
+    p = new CachingLLMProvider(new LangChainProvider(effectiveChatConfig()), config.pipeline.cacheTtlSeconds);
+    overrideProviders.set(key, p);
+  }
+  return p;
+}
+
+/**
+ * The process LLM facade. Chat honours the per-org override (if set for this
+ * request); embeddings always use the instance provider.
+ */
+export const llm: LLMProvider = {
+  get chatModel() {
+    return effectiveChatConfig().chatModel;
+  },
+  get embeddingModel() {
+    return base.embeddingModel;
+  },
+  get embeddingDimensions() {
+    return base.embeddingDimensions;
+  },
+  chat: (params) => chatProvider().chat(params),
+  chatStream: (params, onDelta) => chatProvider().chatStream(params, onDelta),
+  embed: (texts) => cachedBase.embed(texts),
+};
 
 /** LangChain ChatOpenAI factory for building LCEL chains (generate / narrate). */
 export function chatModel(opts?: ChatModelOptions): ReturnType<typeof createChatModel> {
-  return createChatModel(lcConfig, opts);
+  return createChatModel(effectiveChatConfig(), opts);
 }

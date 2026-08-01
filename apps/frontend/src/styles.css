@@ -2027,6 +2027,45 @@ body {
 .row-rule__dot, .row-rule__eq {
   color: var(--text-2);
 }
+
+/* ------------------------------------------------------------------- SSO */
+.login__divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 4px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.login__divider::before,
+.login__divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+.login__sso {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text-1);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.login__sso:hover {
+  background: var(--surface-2);
+}
+.field--check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.field--check input {
+  width: auto;
+}
 .metric-form__actions {
   display: flex;
   justify-content: flex-end;

@@ -69,6 +69,7 @@ services:
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
       # Public URL the app is reached at — used to build invitation links.
       APP_URL: ${APP_URL:-http://localhost:8080}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
       # First-run admin (or use the on-screen setup wizard instead).
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}

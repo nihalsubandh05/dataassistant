@@ -1,4 +1,4 @@
-import { listDataSources, listMetrics, searchDocumentChunks, searchOrgChunks, type DataSourceRow, type MetricRow } from '@ttsr/db';
+import { getOrgLlm, listDataSources, listMetrics, searchDocumentChunks, searchOrgChunks, type DataSourceRow, type MetricRow } from '@ttsr/db';
 import { sumUsage, type TokenUsage } from '@ttsr/llm';
 import {
   QueryResultSchema,
@@ -13,7 +13,7 @@ import { getEngine, type Engine } from '../engines/index.js';
 import { logger } from '../logger.js';
 import { observability, type TraceHandle } from '../observability/langfuse.js';
 import { getCachedResult, setCachedResult } from '../services/cache.js';
-import { llm } from '../services/llm.js';
+import { llm, useOrgLlm } from '../services/llm.js';
 import { appendTurn, getHistory } from '../services/memory.js';
 import { appPool } from '../services/sources.js';
 import { questionHash } from '../util/hash.js';
@@ -100,6 +100,16 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
 
   const timings: Timings = {};
   const usageParts: TokenUsage[] = [];
+
+  // Bring-your-own-LLM: if this org configured a chat model, route chat to it for
+  // the rest of this request (embeddings stay on the instance model). Reset each
+  // request so a prior override never leaks in.
+  const orgLlm = await getOrgLlm(appPool, opts.orgId).catch(() => null);
+  useOrgLlm(
+    orgLlm?.enabled && orgLlm.apiKey && orgLlm.chatModel
+      ? { apiKey: orgLlm.apiKey, chatModel: orgLlm.chatModel, ...(orgLlm.baseUrl ? { baseURL: orgLlm.baseUrl } : {}) }
+      : undefined,
+  );
 
   async function stage<T>(
     name: PipelineStage,

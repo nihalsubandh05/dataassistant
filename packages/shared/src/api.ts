@@ -67,6 +67,78 @@ export const AcceptInviteRequestSchema = z.object({
 });
 export type AcceptInviteRequest = z.infer<typeof AcceptInviteRequestSchema>;
 
+// ---------------------------------------------------------------------------
+//  Bring-your-own LLM — a per-org chat-model override (any OpenAI-compatible
+//  endpoint). Unset → the org uses the instance default. Embeddings are not
+//  overridable (the vector dimension is fixed instance-wide).
+// ---------------------------------------------------------------------------
+
+/** Admin view of the org's LLM override — never includes the API key. */
+export const LlmConfigSchema = z.object({
+  enabled: z.boolean(),
+  baseUrl: z.string().nullable(),
+  chatModel: z.string().nullable(),
+  /** Whether an API key is stored (the key itself is never sent). */
+  hasKey: z.boolean(),
+  /** The instance default chat model used when the override is off. */
+  instanceModel: z.string(),
+});
+export type LlmConfig = z.infer<typeof LlmConfigSchema>;
+
+/** Omit apiKey to keep the stored one; '' clears it. */
+export const UpdateLlmConfigRequestSchema = z.object({
+  enabled: z.boolean().optional(),
+  baseUrl: z.string().optional(),
+  apiKey: z.string().optional(),
+  chatModel: z.string().optional(),
+});
+export type UpdateLlmConfigRequest = z.infer<typeof UpdateLlmConfigRequestSchema>;
+
+/** Result of a connectivity test against the configured (or provided) model. */
+export const LlmTestResultSchema = z.object({
+  ok: z.boolean(),
+  model: z.string().optional(),
+  reply: z.string().optional(),
+  error: z.string().optional(),
+});
+export type LlmTestResult = z.infer<typeof LlmTestResultSchema>;
+
+// ---------------------------------------------------------------------------
+//  SSO — per-org OIDC. Email/password stays the default; SSO is opt-in per org.
+// ---------------------------------------------------------------------------
+
+/** Admin view of an org's SSO config — never includes the client secret. */
+export const SsoConfigSchema = z.object({
+  enabled: z.boolean(),
+  enforced: z.boolean(),
+  domain: z.string().nullable(),
+  issuer: z.string().nullable(),
+  clientId: z.string().nullable(),
+  defaultRole: UserRoleSchema,
+  /** Whether a client secret is stored (the secret itself is never sent). */
+  hasSecret: z.boolean(),
+});
+export type SsoConfig = z.infer<typeof SsoConfigSchema>;
+
+/** Admin update. Omit clientSecret to keep the stored one; '' clears it. */
+export const UpdateSsoConfigRequestSchema = z.object({
+  enabled: z.boolean().optional(),
+  enforced: z.boolean().optional(),
+  domain: z.string().optional(),
+  issuer: z.string().optional(),
+  clientId: z.string().optional(),
+  clientSecret: z.string().optional(),
+  defaultRole: UserRoleSchema.optional(),
+});
+export type UpdateSsoConfigRequest = z.infer<typeof UpdateSsoConfigRequestSchema>;
+
+/** Login-page probe: given a work email, is SSO available for its domain? */
+export const SsoLookupResponseSchema = z.object({
+  available: z.boolean(),
+  enforced: z.boolean(),
+});
+export type SsoLookupResponse = z.infer<typeof SsoLookupResponseSchema>;
+
 export const MemberSchema = z.object({
   userId: z.string(),
   email: z.string(),

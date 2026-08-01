@@ -91,6 +91,9 @@ const EnvSchema = z.object({
   SIGNUP_ENABLED: boolish(false),
   // Base URL of the app, used to build invitation links.
   APP_URL: z.string().url().default('http://localhost:5173'),
+  // Public origin the browser reaches the app at (e.g. https://app.company.com).
+  // Used to build the SSO/OIDC redirect URI. If unset, derived from the request.
+  APP_PUBLIC_URL: z.string().url().optional(),
   // Seed this admin on migrate if it doesn't exist (bootstrap the first login).
   ADMIN_EMAIL: z.string().email().optional(),
   ADMIN_PASSWORD: z.string().optional(),
@@ -164,6 +167,7 @@ function loadConfig() {
       cookieSecure: env.COOKIE_SECURE,
       signupEnabled: env.SIGNUP_ENABLED,
       appUrl: env.APP_URL,
+      publicUrl: env.APP_PUBLIC_URL,
       adminEmail: env.ADMIN_EMAIL,
       adminPassword: env.ADMIN_PASSWORD,
     },
