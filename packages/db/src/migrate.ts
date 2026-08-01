@@ -334,6 +334,45 @@ export async function runMigrations(
       id: '021_user_attributes',
       sql: `ALTER TABLE users ADD COLUMN IF NOT EXISTS attributes JSONB NOT NULL DEFAULT '{}'::jsonb;`,
     },
+    {
+      // Per-org SSO: each customer configures their own OIDC identity provider
+      // (Okta / Azure AD / Google Workspace / any OIDC). Email/password stays the
+      // default; SSO is opt-in per org. `domain` routes a work email to its org's
+      // IdP at login. The client secret is stored server-side, never returned.
+      id: '022_org_sso',
+      sql: `
+        CREATE TABLE IF NOT EXISTS org_sso (
+          org_id        BIGINT PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,
+          enabled       BOOLEAN NOT NULL DEFAULT false,
+          enforced      BOOLEAN NOT NULL DEFAULT false,
+          domain        TEXT,
+          issuer        TEXT,
+          client_id     TEXT,
+          client_secret TEXT,
+          default_role  TEXT NOT NULL DEFAULT 'member',
+          created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+          updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_org_sso_domain
+          ON org_sso (lower(domain)) WHERE domain IS NOT NULL AND enabled;`,
+    },
+    {
+      // Bring-your-own LLM: a per-org chat model override (any OpenAI-compatible
+      // endpoint — vLLM, Ollama, LiteLLM, Azure, a private model). Embeddings stay
+      // instance-level because the pgvector column dimension is fixed at migrate
+      // time. Unset/disabled → the org uses the instance default model.
+      id: '023_org_llm',
+      sql: `
+        CREATE TABLE IF NOT EXISTS org_llm (
+          org_id     BIGINT PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,
+          enabled    BOOLEAN NOT NULL DEFAULT false,
+          base_url   TEXT,
+          api_key    TEXT,
+          chat_model TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );`,
+    },
   ];
 
   const client = await pool.connect();

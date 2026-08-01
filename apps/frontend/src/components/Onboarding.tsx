@@ -1,6 +1,16 @@
 import type { User } from '@ttsr/shared';
-import { useState } from 'react';
-import { login, setupAccount, signup } from '../api.js';
+import { useEffect, useState } from 'react';
+import { login, setupAccount, signup, ssoLookup, ssoStartUrl } from '../api.js';
+
+const SSO_ERRORS: Record<string, string> = {
+  not_configured: 'No single sign-on is configured for that email domain.',
+  domain_mismatch: 'Your email domain isn’t allowed for that workspace’s SSO.',
+  email_unverified: 'Your identity provider hasn’t verified your email.',
+  invalid_state: 'The sign-in link expired. Please try again.',
+  start_failed: 'Could not start single sign-on. Check the SSO configuration.',
+  callback_failed: 'Single sign-on failed. Please try again or contact your admin.',
+  provisioning_failed: 'Could not create your account. Contact your admin.',
+};
 
 interface Props {
   /** First run of a fresh instance — create the first admin + workspace. */
@@ -24,6 +34,37 @@ export function Onboarding({ needsSetup, signupEnabled, onLoggedIn }: Props) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // Surface an SSO failure passed back on the redirect (?sso_error=…).
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get('sso_error');
+    if (code) {
+      setError(SSO_ERRORS[code] ?? 'Single sign-on failed. Please try again.');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, []);
+
+  const ssoSignIn = async () => {
+    const addr = email.trim();
+    if (!addr) {
+      setError('Enter your work email first, then continue with SSO.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const { available } = await ssoLookup(addr);
+      if (!available) {
+        setError('No single sign-on is configured for that email domain.');
+        setBusy(false);
+        return;
+      }
+      window.location.href = ssoStartUrl(addr);
+    } catch {
+      setError('Could not start single sign-on.');
+      setBusy(false);
+    }
+  };
 
   const isSetup = needsSetup;
   const isSignup = !isSetup && mode === 'signup';
@@ -121,6 +162,15 @@ export function Onboarding({ needsSetup, signupEnabled, onLoggedIn }: Props) {
         <button type="submit" disabled={busy}>
           {busy ? 'Please wait…' : cta}
         </button>
+
+        {!isSetup && !isSignup && (
+          <>
+            <div className="login__divider"><span>or</span></div>
+            <button type="button" className="login__sso" onClick={ssoSignIn} disabled={busy}>
+              Sign in with SSO
+            </button>
+          </>
+        )}
 
         {!isSetup && signupEnabled && (
           <p className="login__toggle">

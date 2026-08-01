@@ -1,6 +1,6 @@
 import { addMember, createOrganization, createUser, getUserByEmail, type UserRole } from '@ttsr/db';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
+import jwt, { type SignOptions } from 'jsonwebtoken';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { appPool } from './sources.js';
@@ -37,6 +37,21 @@ export function signToken(payload: {
 export function verifyToken(token: string): AuthTokenPayload | null {
   try {
     return jwt.verify(token, config.auth.jwtSecret) as AuthTokenPayload;
+  } catch {
+    return null;
+  }
+}
+
+/** Sign a short-lived, signed blob (e.g. the SSO round-trip state cookie). */
+export function signShortLived(
+  payload: Record<string, unknown>,
+  expiresIn: SignOptions['expiresIn'] = '10m',
+): string {
+  return jwt.sign(payload, config.auth.jwtSecret, { expiresIn });
+}
+export function verifyShortLived<T>(token: string): T | null {
+  try {
+    return jwt.verify(token, config.auth.jwtSecret) as T;
   } catch {
     return null;
   }

@@ -15,18 +15,24 @@ import type {
   DashboardsResponse,
   DashboardSummary,
   ListSourcesResponse,
+  LlmConfig,
+  LlmTestResult,
   Member,
   Metric,
   MetricsResponse,
+  UpdateLlmConfigRequest,
   OrgSummary,
   PinTileRequest,
   ReindexResponse,
   Row,
   SchemaDetailResponse,
+  SsoConfig,
+  SsoLookupResponse,
   StreamEvent,
   Tile,
   TileData,
   TileMessage,
+  UpdateSsoConfigRequest,
   UpdateDashboardRequest,
   UpdateSourceRequest,
   UpdateTileRequest,
@@ -377,6 +383,57 @@ export async function login(email: string, password: string): Promise<User> {
   const body = (await res.json().catch(() => ({}))) as { user?: User; error?: string };
   if (!res.ok || !body.user) throw new Error(body.error ?? 'Login failed');
   return body.user;
+}
+
+// ------------------------------------------------------------------------ SSO
+/** Does this email's domain have SSO configured? */
+export async function ssoLookup(email: string): Promise<SsoLookupResponse> {
+  const res = await fetch(`${API_BASE}/api/auth/sso/lookup?email=${encodeURIComponent(email)}`);
+  if (!res.ok) return { available: false, enforced: false };
+  return (await res.json()) as SsoLookupResponse;
+}
+/** URL that begins the OIDC redirect for a work email (navigate the browser to it). */
+export function ssoStartUrl(email: string): string {
+  return `${API_BASE}/api/auth/sso/start?email=${encodeURIComponent(email)}`;
+}
+/** Admin: read the current org's SSO config (no secret). */
+export async function getSsoConfig(): Promise<SsoConfig> {
+  const res = await fetch(`${API_BASE}/api/auth/sso/config`, withCreds);
+  if (!res.ok) throw new Error(`Failed to load SSO config (${res.status})`);
+  return (await res.json()) as SsoConfig;
+}
+/** Admin: create/update the org's SSO config. */
+export async function saveSsoConfig(input: UpdateSsoConfigRequest): Promise<SsoConfig> {
+  const res = await fetch(`${API_BASE}/api/auth/sso/config`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as SsoConfig & { error?: string };
+  if (!res.ok) throw new Error((data as { error?: string }).error ?? `Failed to save SSO (${res.status})`);
+  return data;
+}
+
+// -------------------------------------------------------------- bring-your-own LLM
+export async function getLlmConfig(): Promise<LlmConfig> {
+  const res = await fetch(`${API_BASE}/api/llm/config`, withCreds);
+  if (!res.ok) throw new Error(`Failed to load model config (${res.status})`);
+  return (await res.json()) as LlmConfig;
+}
+export async function saveLlmConfig(input: UpdateLlmConfigRequest): Promise<LlmConfig> {
+  const res = await fetch(`${API_BASE}/api/llm/config`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as LlmConfig & { error?: string };
+  if (!res.ok) throw new Error((data as { error?: string }).error ?? `Failed to save model (${res.status})`);
+  return data;
+}
+export async function testLlm(input: UpdateLlmConfigRequest): Promise<LlmTestResult> {
+  return post<LlmTestResult>('/api/llm/test', input);
 }
 
 export async function logout(): Promise<void> {

@@ -6,12 +6,15 @@ import {
   createUser,
   getInvitationByToken,
   getOrganization,
+  getOrgSso,
+  getOrgSsoByDomain,
   getUserByEmail,
   listMembers,
   listMembershipsForUser,
   listPendingInvitations,
   markInvitationAccepted,
   setUserAttributes,
+  upsertOrgSso,
   type UserRole,
 } from '@ttsr/db';
 import {
@@ -20,14 +23,19 @@ import {
   InviteRequestSchema,
   LoginRequestSchema,
   SignupRequestSchema,
+  SsoConfigSchema,
+  SsoLookupResponseSchema,
+  UpdateSsoConfigRequestSchema,
   UpdateUserAttributesRequestSchema,
 } from '@ttsr/shared';
 import { randomBytes } from 'node:crypto';
-import { Router, type Response } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { config } from '../config.js';
+import { logger } from '../logger.js';
 import { activeOrgId, requireAdmin, requireAuth } from '../middleware/auth.js';
-import { hashPassword, signToken, verifyPassword } from '../services/auth.js';
+import { hashPassword, signShortLived, signToken, verifyPassword, verifyShortLived } from '../services/auth.js';
 import { email, inviteUrl } from '../services/email.js';
+import { buildAuthUrl, discover, exchangeCode, pkcePair, randomToken, verifyIdToken } from '../services/oidc.js';
 import { appPool } from '../services/sources.js';
 
 export const authRouter = Router();
@@ -54,6 +62,32 @@ function startSession(
     org: { id: org.id, name: org.name, role: org.role },
   };
 }
+
+// ---------------------------------------------------------------------- SSO
+const SSO_TX_COOKIE = 'sso_tx';
+const SSO_TX_PATH = '/api/auth/sso';
+interface SsoTx {
+  orgId: string;
+  state: string;
+  nonce: string;
+  verifier: string;
+  redirectUri: string;
+}
+
+const domainOf = (email: string): string => (email.split('@')[1] ?? '').trim().toLowerCase();
+
+/**
+ * The public origin the browser reached us at — for the OIDC redirect URI. This
+ * MUST match what's registered in the IdP, so behind a proxy set APP_PUBLIC_URL.
+ * Falls back to the X-Forwarded-* headers, then the request host.
+ */
+function ssoBaseUrl(req: Request): string {
+  if (config.auth.publicUrl) return config.auth.publicUrl.replace(/\/+$/, '');
+  const proto = (((req.headers['x-forwarded-proto'] as string) || req.protocol).split(',')[0] ?? 'http').trim();
+  const host = (((req.headers['x-forwarded-host'] as string) || req.get('host') || '').split(',')[0] ?? '').trim();
+  return `${proto}://${host}`;
+}
+const ssoError = (base: string, code: string) => `${base}/?sso_error=${code}`;
 
 // -------------------------------------------------------------- onboarding
 
@@ -129,6 +163,12 @@ authRouter.post('/auth/login', async (req, res, next) => {
     const parsed = LoginRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid request' });
+      return;
+    }
+    // If the email's org enforces SSO, password login is disabled for it.
+    const enforcing = await getOrgSsoByDomain(appPool, domainOf(parsed.data.email));
+    if (enforcing?.enforced) {
+      res.status(403).json({ error: 'Your organization requires single sign-on. Please use “Sign in with SSO”.' });
       return;
     }
     const user = await getUserByEmail(appPool, parsed.data.email);
@@ -220,6 +260,190 @@ authRouter.patch('/auth/users/:id/attributes', requireAdmin, async (req, res, ne
     }
     const attributes = await setUserAttributes(appPool, req.params.id ?? '', parsed.data.attributes);
     res.json({ attributes });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** GET /api/auth/sso/lookup?email= — does this email's domain have SSO? (public) */
+authRouter.get('/auth/sso/lookup', async (req, res, next) => {
+  try {
+    const dom = domainOf(String(req.query.email ?? ''));
+    const sso = dom ? await getOrgSsoByDomain(appPool, dom) : null;
+    const available = Boolean(sso && sso.issuer && sso.clientId && sso.clientSecret);
+    res.json(SsoLookupResponseSchema.parse({ available, enforced: available && Boolean(sso?.enforced) }));
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** GET /api/auth/sso/start?email= — begin the OIDC redirect to the org's IdP. */
+authRouter.get('/auth/sso/start', async (req, res) => {
+  const base = ssoBaseUrl(req);
+  try {
+    const dom = domainOf(String(req.query.email ?? ''));
+    const sso = dom ? await getOrgSsoByDomain(appPool, dom) : null;
+    if (!sso || !sso.issuer || !sso.clientId || !sso.clientSecret) {
+      res.redirect(ssoError(base, 'not_configured'));
+      return;
+    }
+    const meta = await discover(sso.issuer);
+    const { verifier, challenge } = pkcePair();
+    const state = randomToken();
+    const nonce = randomToken();
+    const redirectUri = `${base}/api/auth/sso/callback`;
+    const tx: SsoTx = { orgId: sso.orgId, state, nonce, verifier, redirectUri };
+    res.cookie(SSO_TX_COOKIE, signShortLived({ ...tx }), {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: config.auth.cookieSecure,
+      maxAge: 10 * 60 * 1000,
+      path: SSO_TX_PATH,
+    });
+    res.redirect(buildAuthUrl(meta, { clientId: sso.clientId, redirectUri, state, nonce, challenge }));
+  } catch (err) {
+    logger.error({ err }, 'sso start failed');
+    res.redirect(ssoError(base, 'start_failed'));
+  }
+});
+
+/** GET /api/auth/sso/callback — the IdP returns here with an authorization code. */
+authRouter.get('/auth/sso/callback', async (req, res) => {
+  const base = ssoBaseUrl(req);
+  try {
+    const code = String(req.query.code ?? '');
+    const state = String(req.query.state ?? '');
+    const txRaw = (req.cookies as Record<string, string> | undefined)?.[SSO_TX_COOKIE];
+    const tx = txRaw ? verifyShortLived<SsoTx>(txRaw) : null;
+    res.clearCookie(SSO_TX_COOKIE, { path: SSO_TX_PATH });
+    if (!code || !tx || !state || state !== tx.state) {
+      res.redirect(ssoError(base, 'invalid_state'));
+      return;
+    }
+    const sso = await getOrgSso(appPool, tx.orgId);
+    if (!sso || !sso.issuer || !sso.clientId || !sso.clientSecret) {
+      res.redirect(ssoError(base, 'not_configured'));
+      return;
+    }
+    const meta = await discover(sso.issuer);
+    const { idToken } = await exchangeCode(meta, {
+      clientId: sso.clientId,
+      clientSecret: sso.clientSecret,
+      code,
+      redirectUri: tx.redirectUri,
+      verifier: tx.verifier,
+    });
+    const claims = await verifyIdToken(idToken, {
+      issuer: meta.issuer,
+      clientId: sso.clientId,
+      nonce: tx.nonce,
+      jwksUri: meta.jwks_uri,
+    });
+    if (!claims.emailVerified) {
+      res.redirect(ssoError(base, 'email_unverified'));
+      return;
+    }
+    // The verified email must belong to this org's configured domain.
+    if (sso.domain && domainOf(claims.email) !== sso.domain.toLowerCase()) {
+      res.redirect(ssoError(base, 'domain_mismatch'));
+      return;
+    }
+
+    // Find or just-in-time provision the user, and ensure org membership.
+    const existing = await getUserByEmail(appPool, claims.email);
+    const account = existing
+      ? { id: existing.id, name: existing.name }
+      : await createUser(appPool, {
+          email: claims.email,
+          passwordHash: await hashPassword(randomToken(48)),
+          name: claims.name,
+          role: sso.defaultRole,
+        });
+
+    const memberships = await listMembershipsForUser(appPool, account.id);
+    let active = memberships.find((m) => m.orgId === sso.orgId);
+    if (!active) {
+      await addMember(appPool, { orgId: sso.orgId, userId: account.id, role: sso.defaultRole });
+      const org = await getOrganization(appPool, sso.orgId);
+      active = { orgId: sso.orgId, orgName: org?.name ?? '', role: sso.defaultRole };
+    }
+    startSession(res, { id: account.id, email: claims.email, name: account.name }, {
+      id: active.orgId,
+      name: active.orgName,
+      role: active.role,
+    });
+    res.redirect(`${base}/`);
+  } catch (err) {
+    logger.error({ err }, 'sso callback failed');
+    res.redirect(ssoError(base, 'callback_failed'));
+  }
+});
+
+/** GET /api/auth/sso/config — the current org's SSO config (admin; no secret). */
+authRouter.get('/auth/sso/config', requireAdmin, async (req, res, next) => {
+  try {
+    const sso = await getOrgSso(appPool, await activeOrgId(req));
+    res.json(
+      SsoConfigSchema.parse({
+        enabled: sso?.enabled ?? false,
+        enforced: sso?.enforced ?? false,
+        domain: sso?.domain ?? null,
+        issuer: sso?.issuer ?? null,
+        clientId: sso?.clientId ?? null,
+        defaultRole: sso?.defaultRole ?? 'member',
+        hasSecret: Boolean(sso?.clientSecret),
+      }),
+    );
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** PUT /api/auth/sso/config — create/update the org's SSO config (admin). */
+authRouter.put('/auth/sso/config', requireAdmin, async (req, res, next) => {
+  try {
+    const parsed = UpdateSsoConfigRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid request', details: parsed.error.flatten() });
+      return;
+    }
+    const d = parsed.data;
+    const orgId = await activeOrgId(req);
+    const current = await getOrgSso(appPool, orgId);
+
+    const fields: Parameters<typeof upsertOrgSso>[2] = {};
+    if (d.enabled !== undefined) fields.enabled = d.enabled;
+    if (d.enforced !== undefined) fields.enforced = d.enforced;
+    if (d.domain !== undefined) fields.domain = d.domain.trim().toLowerCase().replace(/^@/, '') || null;
+    if (d.issuer !== undefined) fields.issuer = d.issuer.trim().replace(/\/+$/, '') || null;
+    if (d.clientId !== undefined) fields.clientId = d.clientId.trim() || null;
+    if (d.clientSecret !== undefined) fields.clientSecret = d.clientSecret === '' ? null : d.clientSecret;
+    if (d.defaultRole !== undefined) fields.defaultRole = d.defaultRole;
+
+    // Enabling requires the full set (from this update or already stored).
+    if (fields.enabled === true) {
+      const domain = fields.domain ?? current?.domain;
+      const issuer = fields.issuer ?? current?.issuer;
+      const clientId = fields.clientId ?? current?.clientId;
+      const hasSecret = fields.clientSecret !== undefined ? Boolean(fields.clientSecret) : Boolean(current?.clientSecret);
+      if (!domain || !issuer || !clientId || !hasSecret) {
+        res.status(400).json({ error: 'To enable SSO, set the email domain, issuer URL, client ID, and client secret.' });
+        return;
+      }
+    }
+
+    const saved = await upsertOrgSso(appPool, orgId, fields);
+    res.json(
+      SsoConfigSchema.parse({
+        enabled: saved.enabled,
+        enforced: saved.enforced,
+        domain: saved.domain,
+        issuer: saved.issuer,
+        clientId: saved.clientId,
+        defaultRole: saved.defaultRole,
+        hasSecret: Boolean(saved.clientSecret),
+      }),
+    );
   } catch (err) {
     next(err);
   }
