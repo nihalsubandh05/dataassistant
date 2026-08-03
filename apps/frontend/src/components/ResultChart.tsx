@@ -21,8 +21,8 @@ import { formatTick, formatValue } from '../format.js';
 import { CATEGORICAL, PRIMARY } from '../palette.js';
 
 const MAX_CATEGORIES = 30; // keep bar/line readable
-const GRID = '#e7e6e1';
-const AXIS_TEXT = '#6b6a66';
+const GRID = '#efeeea';
+const AXIS_TEXT = '#8a897f';
 
 interface Props {
   chart: ChartSpec;
@@ -60,9 +60,21 @@ export function ResultChart({ chart, rows }: Props) {
       tickFormatter={formatTick}
       interval="preserveStartEnd"
       minTickGap={12}
+      axisLine={false}
+      tickLine={false}
+      tickMargin={8}
     />
   );
-  const yAxis = <YAxis tick={{ fontSize: 11, fill: AXIS_TEXT }} tickFormatter={formatTick} width={54} />;
+  const yAxis = (
+    <YAxis
+      tick={{ fontSize: 11, fill: AXIS_TEXT }}
+      tickFormatter={formatTick}
+      width={54}
+      axisLine={false}
+      tickLine={false}
+      tickMargin={4}
+    />
+  );
   const grid = <CartesianGrid stroke={GRID} vertical={false} />;
 
   let inner: ReactElement;

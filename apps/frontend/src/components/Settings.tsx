@@ -13,6 +13,7 @@ import type {
   UserRole,
 } from '@ttsr/shared';
 import { useEffect, useMemo, useState } from 'react';
+import { Badge, Button, Card, Field, Input } from '../ui/index.js';
 import type { UploadPreviewResult } from '../api.js';
 import {
   auditCsvUrl,
@@ -274,48 +275,45 @@ function LlmPanel() {
             instead — any OpenAI-compatible endpoint (vLLM, Ollama, LiteLLM, Azure OpenAI, or a private model).
           </p>
         </div>
-        {cfg?.enabled ? <span className="tag tag--beta">Custom</span> : null}
+        {cfg?.enabled ? <Badge>Custom</Badge> : null}
       </div>
 
       {error && <div className="settings-error">{error}</div>}
 
-      <div className="detail-block">
-        <label className="field">
-          Base URL <span className="field__optional">— leave blank for OpenAI</span>
-          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://your-server:8000/v1" />
-        </label>
-        <label className="field">
-          Model name
-          <input value={chatModel} onChange={(e) => setChatModel(e.target.value)} placeholder="llama-3.1-70b-instruct" />
-        </label>
-        <label className="field">
-          API key
-          <input
+      <Card className="stack">
+        <Field label="Base URL" optional hint="Leave blank for OpenAI.">
+          <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://your-server:8000/v1" />
+        </Field>
+        <Field label="Model name">
+          <Input value={chatModel} onChange={(e) => setChatModel(e.target.value)} placeholder="llama-3.1-70b-instruct" />
+        </Field>
+        <Field
+          label="API key"
+          hint="Embeddings keep using the instance model — switching those needs a re-index, since the vector size is fixed."
+        >
+          <Input
             type="password"
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
             placeholder={cfg?.hasKey ? '•••••••• (leave blank to keep)' : 'the endpoint’s key (or a placeholder)'}
           />
-        </label>
-        <p className="field__help">
-          Embeddings keep using the instance model — switching those needs a re-index, since the vector size is fixed.
-        </p>
-      </div>
+        </Field>
+      </Card>
 
       {test && <div className={`test-result ${test.ok ? 'is-ok' : 'is-err'}`}>{test.ok ? '✓ ' : '✗ '}{test.text}</div>}
       {saved && <div className="test-result is-ok">{saved}</div>}
 
       <div className="settings-actions">
-        <button type="button" className="btn-ghost" onClick={runTest} disabled={busy !== null}>
+        <Button onClick={runTest} disabled={busy !== null}>
           {busy === 'test' ? 'Testing…' : 'Test connection'}
-        </button>
-        <button type="button" className="btn-primary" onClick={() => save(true)} disabled={busy !== null}>
+        </Button>
+        <Button variant="primary" onClick={() => save(true)} disabled={busy !== null}>
           {busy === 'save' ? 'Saving…' : cfg?.enabled ? 'Save & keep custom' : 'Save & use custom model'}
-        </button>
+        </Button>
         {cfg?.enabled && (
-          <button type="button" className="btn-ghost" onClick={() => save(false)} disabled={busy !== null}>
+          <Button onClick={() => save(false)} disabled={busy !== null}>
             Use default model
-          </button>
+          </Button>
         )}
       </div>
     </div>

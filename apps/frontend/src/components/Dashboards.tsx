@@ -217,7 +217,7 @@ function DashboardDetailView({
   if (!dashboard) {
     return (
       <div className="dash">
-        <button type="button" className="btn-ghost" onClick={() => onNavigate('/dashboards')}>← Dashboards</button>
+        <button type="button" className="dash__back" onClick={() => onNavigate('/dashboards')}>← Dashboards</button>
         {error ? <div className="settings-error">{error}</div> : <p className="muted">Loading…</p>}
       </div>
     );
@@ -227,11 +227,11 @@ function DashboardDetailView({
 
   return (
     <div className="dash">
+      <button type="button" className="dash__back" onClick={() => onNavigate('/dashboards')}>
+        ← Dashboards
+      </button>
       <div className="dash__head">
-        <div>
-          <button type="button" className="btn-ghost dash__back" onClick={() => onNavigate('/dashboards')}>
-            ← Dashboards
-          </button>
+        <div className="dash__titles">
           <h2>{dashboard.title}</h2>
           <p className="muted">
             {dashboard.visibility === 'org' ? 'Shared company-wide' : 'Private to you'}
