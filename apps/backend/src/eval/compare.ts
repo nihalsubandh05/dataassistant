@@ -1,4 +1,4 @@
-import type { Row } from '@ttsr/shared';
+import type { Row } from '@dataassistant/shared';
 
 /**
  * Result-set comparison for accuracy tests — order-insensitive, numeric-tolerant

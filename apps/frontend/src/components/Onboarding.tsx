@@ -1,4 +1,4 @@
-import type { User } from '@ttsr/shared';
+import type { User } from '@dataassistant/shared';
 import { useEffect, useState } from 'react';
 import { login, setupAccount, signup, ssoLookup, ssoStartUrl } from '../api.js';
 

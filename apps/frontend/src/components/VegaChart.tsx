@@ -1,4 +1,4 @@
-import type { Row } from '@ttsr/shared';
+import type { Row } from '@dataassistant/shared';
 import { lazy, Suspense, useMemo, type ReactElement } from 'react';
 import { CATEGORICAL, PRIMARY } from '../palette.js';
 

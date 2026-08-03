@@ -1,5 +1,5 @@
-import type { DataSourceRow } from '@ttsr/db';
-import type { ChatMessage } from '@ttsr/llm';
+import type { DataSourceRow } from '@dataassistant/db';
+import type { ChatMessage } from '@dataassistant/llm';
 import type { MemoryTurn } from '../services/memory.js';
 import { narrate, type NarrateOutput } from './narrate.js';
 

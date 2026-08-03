@@ -17,7 +17,7 @@ export function createAppPool(connectionString: string): pg.Pool {
   return new Pool({
     connectionString,
     max: 10,
-    application_name: 'ttsr-app',
+    application_name: 'dataassistant-app',
   });
 }
 
@@ -46,7 +46,7 @@ export function createTargetPool(
     // further ones queue and fail fast if none frees up in time.
     max: opts.max ?? 5,
     connectionTimeoutMillis: opts.connectionTimeoutMs ?? 10_000,
-    application_name: 'ttsr-target-ro',
+    application_name: 'dataassistant-target-ro',
     statement_timeout: opts.statementTimeoutMs,
     options: '-c default_transaction_read_only=on',
   });

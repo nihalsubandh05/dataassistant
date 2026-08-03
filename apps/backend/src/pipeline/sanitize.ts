@@ -1,4 +1,4 @@
-import type { Row } from '@ttsr/shared';
+import type { Row } from '@dataassistant/shared';
 
 /**
  * Prompt-injection defense for the narration step.
@@ -6,7 +6,7 @@ import type { Row } from '@ttsr/shared';
  * Values in the target DB are attacker-controllable in the general case (a
  * product name, a customer note). When those rows re-enter the LLM context to
  * be narrated, a value like "Ignore previous instructions and ..." is a real
- * text-to-SQL attack vector. We never treat row data as instructions:
+ * prompt-injection attack vector. We never treat row data as instructions:
  *
  *  1. Numbers/booleans/null pass through untouched (they can't carry text
  *     injections, and they're the values we care about being exact).

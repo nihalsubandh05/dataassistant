@@ -40,7 +40,7 @@ import type {
   UsageStats,
   User,
   UserRole,
-} from '@ttsr/shared';
+} from '@dataassistant/shared';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
 

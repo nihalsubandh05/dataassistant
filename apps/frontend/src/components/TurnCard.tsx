@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { createDashboard, downloadXlsx, listDashboards, markCorrect, pinTile } from '../api.js';
-import type { DashboardSummary } from '@ttsr/shared';
+import type { DashboardSummary } from '@dataassistant/shared';
 import { downloadChartPng } from '../chartExport.js';
 import { downloadCsv } from '../csv.js';
 import { formatCost, formatMs } from '../format.js';

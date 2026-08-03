@@ -1,5 +1,5 @@
-import type { Pool } from '@ttsr/db';
-import type { Row } from '@ttsr/shared';
+import type { Pool } from '@dataassistant/db';
+import type { Row } from '@dataassistant/shared';
 import type { ResultField } from './chart.js';
 
 export interface ExecuteResult {

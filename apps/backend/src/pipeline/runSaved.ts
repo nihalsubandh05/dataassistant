@@ -1,5 +1,5 @@
-import type { DataSourceRow } from '@ttsr/db';
-import type { ColumnMeta, Row } from '@ttsr/shared';
+import type { DataSourceRow } from '@dataassistant/db';
+import type { ColumnMeta, Row } from '@dataassistant/shared';
 import { config } from '../config.js';
 import { getEngine } from '../engines/index.js';
 import { governor, GovernorError } from './governor.js';

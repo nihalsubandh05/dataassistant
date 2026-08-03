@@ -1,4 +1,4 @@
-import type { ChartSpec, ColumnMeta, ColumnType, Row } from '@ttsr/shared';
+import type { ChartSpec, ColumnMeta, ColumnType, Row } from '@dataassistant/shared';
 
 /**
  * Postgres type OID -> logical column type. Using OIDs (from the result field

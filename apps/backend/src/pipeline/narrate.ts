@@ -1,5 +1,5 @@
 import { RunnableSequence } from '@langchain/core/runnables';
-import { estimateChatCost, toLangChainMessages, type ChatMessage, type TokenUsage } from '@ttsr/llm';
+import { estimateChatCost, toLangChainMessages, type ChatMessage, type TokenUsage } from '@dataassistant/llm';
 import { config } from '../config.js';
 import { chatModel } from '../services/llm.js';
 

@@ -1,5 +1,5 @@
 {
-  "name": "@ttsr/eval",
+  "name": "@dataassistant/eval",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -8,8 +8,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ttsr/db": "*",
-    "@ttsr/shared": "*",
+    "@dataassistant/db": "*",
+    "@dataassistant/shared": "*",
     "dotenv": "^16.4.5",
     "mongodb": "^6.9.0"
   },

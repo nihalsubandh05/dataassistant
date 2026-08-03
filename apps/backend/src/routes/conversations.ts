@@ -3,8 +3,8 @@ import {
   getConversation,
   listConversations,
   listMessages,
-} from '@ttsr/db';
-import { ConversationsResponseSchema, QueryResultSchema } from '@ttsr/shared';
+} from '@dataassistant/db';
+import { ConversationsResponseSchema, QueryResultSchema } from '@dataassistant/shared';
 import { Router, type Request } from 'express';
 import { activeOrgId } from '../middleware/auth.js';
 import { appPool } from '../services/sources.js';

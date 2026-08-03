@@ -1,4 +1,4 @@
-import type { DashboardDetail, DashboardSummary, Row, Tile, TileData, TileMessage, TileWidth, User } from '@ttsr/shared';
+import type { DashboardDetail, DashboardSummary, Row, Tile, TileData, TileMessage, TileWidth, User } from '@dataassistant/shared';
 import { useEffect, useRef, useState } from 'react';
 import {
   addTile,

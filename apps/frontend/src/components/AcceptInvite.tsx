@@ -1,4 +1,4 @@
-import type { User } from '@ttsr/shared';
+import type { User } from '@dataassistant/shared';
 import { useState } from 'react';
 import { acceptInvite } from '../api.js';
 

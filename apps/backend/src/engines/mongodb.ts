@@ -1,6 +1,6 @@
-import type { DataSourceRow, RetrievedChunk } from '@ttsr/db';
-import type { ChatMessage } from '@ttsr/llm';
-import type { ColumnMeta, ColumnType, Row } from '@ttsr/shared';
+import type { DataSourceRow, RetrievedChunk } from '@dataassistant/db';
+import type { ChatMessage } from '@dataassistant/llm';
+import type { ColumnMeta, ColumnType, Row } from '@dataassistant/shared';
 import { MongoClient, ObjectId, type Db } from 'mongodb';
 import { config } from '../config.js';
 import { validateMongoPipeline } from './mongo-validate.js';

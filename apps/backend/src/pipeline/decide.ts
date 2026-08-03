@@ -1,5 +1,5 @@
-import type { DataSourceRow, OrgChunkCandidate } from '@ttsr/db';
-import type { ChatMessage, TokenUsage } from '@ttsr/llm';
+import type { DataSourceRow, OrgChunkCandidate } from '@dataassistant/db';
+import type { ChatMessage, TokenUsage } from '@dataassistant/llm';
 import { llm } from '../services/llm.js';
 
 export type ChartTypeChoice = 'bar' | 'line' | 'area' | 'pie' | 'auto';

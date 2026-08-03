@@ -1,4 +1,4 @@
-import { replaceDocumentChunks, setLastIndexed, setSourceDescription, type DataSourceRow } from '@ttsr/db';
+import { replaceDocumentChunks, setLastIndexed, setSourceDescription, type DataSourceRow } from '@dataassistant/db';
 import { logger } from '../logger.js';
 import { observability } from '../observability/langfuse.js';
 import { chunkText, extractDocumentText } from '../ingest/parseDocument.js';

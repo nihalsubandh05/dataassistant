@@ -1,5 +1,5 @@
 # Frontend image. Build from the REPO ROOT:
-#   docker build -f apps/frontend/Dockerfile -t ttsr-frontend .
+#   docker build -f apps/frontend/Dockerfile -t dataassistant-frontend .
 #
 # Multi-stage: build the static SPA, then serve it via nginx. nginx proxies
 # /api to the backend (set BACKEND_URL at runtime) so the browser sees a single

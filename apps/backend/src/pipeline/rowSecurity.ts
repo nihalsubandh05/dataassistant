@@ -1,4 +1,4 @@
-import type { RowRule } from '@ttsr/db';
+import type { RowRule } from '@dataassistant/db';
 import { astMapper, parse, toSql, type Expr, type From, type SelectStatement } from 'pgsql-ast-parser';
 
 /**

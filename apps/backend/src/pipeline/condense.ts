@@ -1,4 +1,4 @@
-import type { TokenUsage } from '@ttsr/llm';
+import type { TokenUsage } from '@dataassistant/llm';
 import type { MemoryTurn } from '../services/memory.js';
 import { llm } from '../services/llm.js';
 

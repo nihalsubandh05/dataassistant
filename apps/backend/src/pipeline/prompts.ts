@@ -1,6 +1,6 @@
-import type { RetrievedChunk, SchemaChunkMetadata } from '@ttsr/db';
-import type { ChatMessage } from '@ttsr/llm';
-import type { Row } from '@ttsr/shared';
+import type { RetrievedChunk, SchemaChunkMetadata } from '@dataassistant/db';
+import type { ChatMessage } from '@dataassistant/llm';
+import type { Row } from '@dataassistant/shared';
 
 /**
  * Render retrieved schema chunks into a compact, unambiguous context block for

@@ -6,8 +6,8 @@ import {
   upsertSchemaChunk,
   type DataSourceRow,
   type SchemaChunkInput,
-} from '@ttsr/db';
-import { sumUsage, type TokenUsage } from '@ttsr/llm';
+} from '@dataassistant/db';
+import { sumUsage, type TokenUsage } from '@dataassistant/llm';
 import type { EngineEntity } from '../engines/types.js';
 import { getEngine, invalidateEngine } from '../engines/index.js';
 import { logger } from '../logger.js';

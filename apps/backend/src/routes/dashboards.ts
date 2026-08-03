@@ -15,7 +15,7 @@ import {
   type DashboardRow,
   type TileMessageRow,
   type TileRow,
-} from '@ttsr/db';
+} from '@dataassistant/db';
 import {
   AddTileRequestSchema,
   CreateDashboardRequestSchema,
@@ -28,9 +28,9 @@ import {
   type ColumnMeta,
   type QueryResult,
   type TilePresentation,
-} from '@ttsr/shared';
+} from '@dataassistant/shared';
 import { Router } from 'express';
-import { getConversation, getUserAttributes, listMessages } from '@ttsr/db';
+import { getConversation, getUserAttributes, listMessages } from '@dataassistant/db';
 import { condenseQuestion } from '../pipeline/condense.js';
 import { runPipeline } from '../pipeline/orchestrator.js';
 import { runSavedQuery, SavedQueryError } from '../pipeline/runSaved.js';

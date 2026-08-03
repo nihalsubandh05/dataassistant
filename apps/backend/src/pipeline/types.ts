@@ -1,4 +1,4 @@
-import type { PipelineStage, StreamEvent } from '@ttsr/shared';
+import type { PipelineStage, StreamEvent } from '@dataassistant/shared';
 
 /** Sink for streaming pipeline events to the client (SSE). */
 export type Emit = (event: StreamEvent) => void;

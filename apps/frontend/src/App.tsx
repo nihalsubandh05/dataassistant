@@ -1,4 +1,4 @@
-import type { ConversationSummary, DataSource, User } from '@ttsr/shared';
+import type { ConversationSummary, DataSource, User } from '@dataassistant/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   deleteConversation,

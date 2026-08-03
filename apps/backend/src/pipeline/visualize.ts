@@ -1,5 +1,5 @@
-import type { ColumnMeta, Row } from '@ttsr/shared';
-import type { TokenUsage } from '@ttsr/llm';
+import type { ColumnMeta, Row } from '@dataassistant/shared';
+import type { TokenUsage } from '@dataassistant/llm';
 import { llm } from '../services/llm.js';
 import { buildChartSpecMessages } from './prompts.js';
 

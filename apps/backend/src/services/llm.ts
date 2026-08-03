@@ -10,7 +10,7 @@ import {
   type LangChainProviderConfig,
   type LLMProvider,
   type OnDelta,
-} from '@ttsr/llm';
+} from '@dataassistant/llm';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { config } from '../config.js';
