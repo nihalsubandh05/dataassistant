@@ -2,7 +2,7 @@ name: Publish images
 
 # Build and push the backend + frontend images to GitHub Container Registry.
 # Runs on merges to main (→ :latest) and on version tags (→ :vX.Y.Z). These
-# images feed BOTH the self-hosted docker-compose and the managed Cloud deploy.
+# images are what the self-hosted docker-compose pulls.
 on:
   push:
     branches: [main]
