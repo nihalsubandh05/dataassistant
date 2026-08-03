@@ -2,7 +2,7 @@
   "name": "dataassistant",
   "version": "0.1.0",
   "private": true,
-  "description": "Text-to-SQL RAG application — ask questions in English, get SQL, answers, and charts.",
+  "license": "AGPL-3.0-only",
   "workspaces": [
     "packages/*",
     "apps/*",

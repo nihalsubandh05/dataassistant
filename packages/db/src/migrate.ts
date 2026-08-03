@@ -378,6 +378,12 @@ export async function runMigrations(
   const client = await pool.connect();
   const applied: string[] = [];
   try {
+    // pgvector must exist before any migration that declares a `vector` column.
+    // Doing it here (idempotent) makes the schema self-contained — a self-hosted
+    // stack needs no init seed file. On managed Postgres (e.g. Cloud SQL) the
+    // app role must be allowed to create it, or run `CREATE EXTENSION vector` once.
+    await client.query('CREATE EXTENSION IF NOT EXISTS vector');
+
     await client.query(`
       CREATE TABLE IF NOT EXISTS _migrations (
         id         TEXT PRIMARY KEY,
