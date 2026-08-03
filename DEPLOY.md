@@ -1,106 +1,132 @@
-# Deploying to GCP
+# Deploying Data Assistant
 
-Two containers on **Cloud Run** (backend + frontend), with managed data services.
-Everything is 12-factor: all config comes from environment variables / Secret
-Manager — no `.env` is baked into the images.
+The same images run two ways — **self-hosted** (a company runs it on their own
+server; their data never leaves it) and **managed cloud** (we run it on GCP).
+GitHub Actions builds the images once and both paths consume them. Everything is
+12-factor: all config comes from environment variables / Secret Manager — no
+`.env` is ever baked into an image.
 
-## Topology
+**Images** (published by `.github/workflows/publish.yml` on merge to `main` and
+on `vX.Y.Z` tags):
 
-| Component        | Local (compose)      | GCP (managed)                          |
-| ---------------- | -------------------- | -------------------------------------- |
-| Backend API      | `backend` container  | **Cloud Run** service (`ttsr-backend`) |
-| Frontend (nginx) | `frontend` container | **Cloud Run** service (`ttsr-frontend`)|
-| App DB + target  | Postgres/pgvector    | **Cloud SQL** for PostgreSQL (pgvector)|
-| Catalog          | MongoDB              | **MongoDB Atlas** (no managed Mongo on GCP) |
-| Cache            | Redis                | **Memorystore** for Redis              |
-| Secrets          | `.env`               | **Secret Manager**                     |
-| Tracing          | Langfuse Cloud       | Langfuse Cloud (or self-host)          |
+- `ghcr.io/nihalsubandh05/dataassistant-backend`
+- `ghcr.io/nihalsubandh05/dataassistant-frontend`
 
-The frontend's nginx proxies `/api` → the backend URL (`BACKEND_URL`), so the
-browser sees one origin and the session cookie works. Set `COOKIE_SECURE=true`
-in production (HTTPS).
+Tags: `latest` (main) · `vX.Y.Z` / `X.Y` (releases) · `sha-<short>` (every build).
 
-## 0. Prerequisites
+The frontend's nginx proxies `/api` → the backend (`BACKEND_URL`), so the browser
+sees one origin and the session cookie works. Set `COOKIE_SECURE=true` over HTTPS.
 
-```bash
-gcloud config set project YOUR_PROJECT
-gcloud services enable run.googleapis.com artifactregistry.googleapis.com \
-  sqladmin.googleapis.com redis.googleapis.com secretmanager.googleapis.com \
-  cloudbuild.googleapis.com
-gcloud artifacts repositories create ttsr --repository-format=docker --location=REGION
-```
+---
 
-## 1. Data services
+## 1. Self-hosting (their own server)
 
-- **Cloud SQL (PostgreSQL 16)** — create an instance; enable the `vector`
-  extension (`CREATE EXTENSION vector;`) in the app database. Create the two
-  databases (`ragapp`, `ecommerce`) and a **read-only** role for the target DB.
-  Load `infra/seed/target/*.sql` into `ecommerce`.
-- **Memorystore (Redis)** — create a Basic instance; note its host:port.
-- **MongoDB Atlas** — create a cluster, a read-only DB user, and load the catalog
-  (`mongosh "<uri>" infra/seed/mongo/01_seed.js` against database `catalog`).
-- Connect Cloud Run to Cloud SQL via the built-in connector and to Memorystore
-  via a **Serverless VPC connector**.
-
-## 2. Secrets
+Everything runs as containers on one machine; no data leaves it. Needs only a
+Linux box with Docker (2 vCPU / 4 GB is plenty — no source code required).
 
 ```bash
-printf 'sk-...'        | gcloud secrets create OPENAI_API_KEY --data-file=-
-printf 'a-long-random' | gcloud secrets create JWT_SECRET --data-file=-
-printf 'StrongPass!'   | gcloud secrets create ADMIN_PASSWORD --data-file=-
-# plus DB URLs, MONGO_DATABASE_URL, LANGFUSE_* as secrets
+curl -O https://raw.githubusercontent.com/nihalsubandh05/dataassistant/main/docker-compose.selfhost.yml
+curl -o .env https://raw.githubusercontent.com/nihalsubandh05/dataassistant/main/.env.example
+
+# Edit .env:
+#   OPENAI_API_KEY=...          (or leave a placeholder and set a BYO-LLM in the UI)
+#   JWT_SECRET=$(openssl rand -base64 48)
+#   APP_DB_PASSWORD=$(openssl rand -base64 24)
+#   ADMIN_EMAIL / ADMIN_PASSWORD   (first login), or use the on-screen setup wizard
+
+docker compose -f docker-compose.selfhost.yml up -d      # → http://<server>:8080
 ```
 
-## 3. Build & push images
+Migrations (incl. the `pgvector` extension) run automatically on backend start.
+Data lives in the `appdb_data` volume; uploads in `uploads_data`.
+
+**Production hardening**
+
+- **HTTPS:** a reverse proxy (Caddy for auto-TLS, or a cloud LB) in front; expose
+  only 443; set `COOKIE_SECURE=true` and `APP_PUBLIC_URL=https://…`.
+- **Backups:** disk snapshots or scheduled `pg_dump` of the `appdb` volume.
+- **Bring your own managed DB/Redis:** point `APP_DATABASE_URL` / `REDIS_URL` at
+  your own Postgres (with `pgvector`) / Redis and delete the `appdb` / `cache`
+  services from the compose.
+- **Bring your own model / IdP:** configure a private LLM and SSO from **Settings**
+  — nothing leaves the network.
+
+---
+
+## 2. Managed cloud (GCP — Cloud Run)
+
+Serverless app tier + managed data services. One-time setup below; deploys are
+then automated by GitHub Actions.
+
+```
+Browser ─HTTPS→ Cloud Run: frontend ─/api→ Cloud Run: backend (internal)
+                                              ├─ Cloud SQL (Postgres + pgvector)
+                                              └─ Memorystore (Redis)
+Secret Manager → secrets  ·  Artifact Registry ← cloud images  ·  GitHub Actions → deploy (keyless WIF)
+```
+
+> Self-host images live in **GHCR** (public, so anyone can pull). The **cloud**
+> deploy builds + pushes to **Artifact Registry** (Cloud Run pulls from there) —
+> the CD workflow handles that once you wire it up (below).
+
+### One-time GCP setup
 
 ```bash
-REGION=us-central1; PROJ=$(gcloud config get-value project)
-REPO=$REGION-docker.pkg.dev/$PROJ/ttsr
+export PROJECT=your-project REGION=us-central1
+gcloud config set project $PROJECT
+gcloud services enable run.googleapis.com sqladmin.googleapis.com \
+  redis.googleapis.com secretmanager.googleapis.com \
+  artifactregistry.googleapis.com vpcaccess.googleapis.com iamcredentials.googleapis.com
 
-gcloud builds submit --tag $REPO/backend  -f apps/backend/Dockerfile  .
-gcloud builds submit --tag $REPO/frontend -f apps/frontend/Dockerfile .
+gcloud artifacts repositories create app --repository-format=docker --location=$REGION
+
+# Cloud SQL + DB + user  (then, once, as an admin in the DB: CREATE EXTENSION IF NOT EXISTS vector;)
+gcloud sql instances create appdb --database-version=POSTGRES_16 --tier=db-g1-small --region=$REGION
+gcloud sql databases create ragapp --instance=appdb
+gcloud sql users create raguser --instance=appdb --password='CHANGE_ME'
+
+# Memorystore (Redis) + a Serverless VPC connector so Cloud Run can reach both
+gcloud redis instances create cache --size=1 --region=$REGION --tier=basic
+gcloud compute networks vpc-access connectors create da --region=$REGION --range=10.8.0.0/28
+
+# Secrets
+printf 'sk-...'         | gcloud secrets create OPENAI_API_KEY --data-file=-
+openssl rand -base64 48 | gcloud secrets create JWT_SECRET --data-file=-
 ```
 
-## 4. Deploy the backend
+### Keyless GitHub → GCP (Workload Identity Federation)
+
+Create a deployer service account bound to this repo so Actions deploys with **no
+JSON key** (see GCP's WIF guide for the exact `--attribute-condition` + binding):
 
 ```bash
-gcloud run deploy ttsr-backend \
-  --image $REPO/backend --region $REGION --allow-unauthenticated \
-  --add-cloudsql-instances PROJ:REGION:INSTANCE \
-  --vpc-connector YOUR_CONNECTOR \
-  --set-env-vars LLM_PROVIDER=langchain,COOKIE_SECURE=true,LANGFUSE_ENABLED=true,ADMIN_EMAIL=admin@yourco.com \
-  --set-env-vars REDIS_URL=redis://MEMORYSTORE_HOST:6379 \
-  --set-secrets OPENAI_API_KEY=OPENAI_API_KEY:latest,JWT_SECRET=JWT_SECRET:latest,ADMIN_PASSWORD=ADMIN_PASSWORD:latest \
-  --set-secrets APP_DATABASE_URL=APP_DATABASE_URL:latest,TARGET_DATABASE_URL=TARGET_DATABASE_URL:latest,MONGO_DATABASE_URL=MONGO_DATABASE_URL:latest
+gcloud iam service-accounts create gh-deployer
+# grant: roles/run.admin, roles/iam.serviceAccountUser, roles/artifactregistry.writer,
+#        (runtime SA) roles/cloudsql.client, roles/secretmanager.secretAccessor
+gcloud iam workload-identity-pools create github --location=global
+gcloud iam workload-identity-pools providers create-oidc github-provider \
+  --location=global --workload-identity-pool=github \
+  --issuer-uri=https://token.actions.githubusercontent.com \
+  --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository \
+  --attribute-condition="assertion.repository=='nihalsubandh05/dataassistant'"
 ```
 
-Run migrate + index once (as a Cloud Run **job**, or locally against the
-instances):
+Then set repo secrets/vars: `GCP_PROJECT`, `GCP_REGION`, `WIF_PROVIDER`, `DEPLOY_SA`.
+The CD workflow (`.github/workflows/deploy-gcp.yml`, added once you confirm you
+want the cloud path) will: build & push to Artifact Registry → run `npm run
+migrate` as a one-off Cloud Run **job** → `gcloud run deploy` backend then
+frontend (with `BACKEND_URL`) → check `/api/health`.
 
-```bash
-# e.g. as a one-off job that runs the migrate then index scripts
-gcloud run jobs create ttsr-setup --image $REPO/backend --region $REGION \
-  --command sh --args -c,"npm run migrate -w apps/backend && npm run index -w apps/backend" \
-  ...same --set-env-vars/--set-secrets/--add-cloudsql-instances as above...
-gcloud run jobs execute ttsr-setup --region $REGION
-```
+### Cloud runtime settings
 
-## 5. Deploy the frontend
+- `COOKIE_SECURE=true`, `APP_PUBLIC_URL=https://<frontend-url>`
+- backend: internal ingress, `--min-instances=1` (warm for SSE + DB pool),
+  `--add-cloudsql-instances`, `--vpc-connector da`
+- frontend: public, `BACKEND_URL=https://<backend-url>`
 
-```bash
-gcloud run deploy ttsr-frontend \
-  --image $REPO/frontend --region $REGION --allow-unauthenticated \
-  --set-env-vars BACKEND_URL=$(gcloud run services describe ttsr-backend --region $REGION --format='value(status.url)')
-```
+---
 
-Open the frontend URL and log in with `ADMIN_EMAIL` / `ADMIN_PASSWORD`, then
-provision users from **Manage users**.
+## Choosing a tag
 
-## Notes
-
-- **Scaling / cost**: the backend is stateless (session is a JWT cookie; cache,
-  rate-limit, and conversation memory live in Redis), so it scales horizontally
-  on Cloud Run out of the box.
-- **Re-indexing**: run the `ttsr-setup` job again after a schema change.
-- **Least privilege**: the target DB connection uses a read-only role; the SQL /
-  Mongo validators are the application-level boundary on top of that.
+- **Self-hosters:** pin a release (`IMAGE_TAG=v0.1.0`) and upgrade deliberately.
+- **Cloud:** deploy the exact `sha-<short>` the pipeline just built.

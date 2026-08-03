@@ -10,9 +10,10 @@
 #     docker compose up --build -d
 #     open http://localhost:8080  # first-run setup, or log in as ADMIN_*
 #
-#  Migrations run automatically on backend start. Uploaded files are persisted
-#  in the `uploads_data` volume. For the sample-data demo instead, use
-#  docker-compose.app.yml. For managed cloud (Cloud Run etc.), see DEPLOY.md.
+#  Migrations run automatically on backend start (they also create the pgvector
+#  extension). Uploaded files persist in the `uploads_data` volume. To run
+#  pre-built images without the source, use docker-compose.selfhost.yml. For
+#  managed cloud (Cloud Run etc.), see DEPLOY.md.
 # ============================================================================
 name: data-assistant
 
