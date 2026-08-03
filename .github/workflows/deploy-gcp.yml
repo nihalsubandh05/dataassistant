@@ -1,0 +1,88 @@
+name: Deploy to GCP (Cloud Run)
+
+# Managed-cloud deploy. Builds images → Artifact Registry, runs DB migrations as
+# a one-off Cloud Run job, then deploys the backend and frontend services.
+#
+# Requires the one-time GCP setup in docs/GCP_SETUP.md and these repo settings
+# (Settings → Secrets and variables → Actions):
+#   Variables: GCP_PROJECT, GCP_REGION, AR_REPO, CLOUDSQL_INSTANCE, VPC_CONNECTOR, REDIS_URL
+#   Secrets:   WIF_PROVIDER, DEPLOY_SA
+#   (App secrets — OPENAI_API_KEY, JWT_SECRET, APP_DATABASE_URL — live in
+#    Secret Manager and are referenced by name below.)
+#
+# The job self-skips until GCP_PROJECT is set, so it won't fail before setup.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # required for keyless Workload Identity Federation
+
+jobs:
+  deploy:
+    if: vars.GCP_PROJECT != ''
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_BASE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/${{ vars.AR_REPO }}
+      TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to GCP (keyless)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker ${{ vars.GCP_REGION }}-docker.pkg.dev --quiet
+
+      - name: Build & push images
+        run: |
+          docker build -f apps/backend/Dockerfile  -t "$IMAGE_BASE/backend:$TAG"  .
+          docker build -f apps/frontend/Dockerfile -t "$IMAGE_BASE/frontend:$TAG" .
+          docker push "$IMAGE_BASE/backend:$TAG"
+          docker push "$IMAGE_BASE/frontend:$TAG"
+
+      - name: Run DB migrations (one-off Cloud Run job)
+        run: |
+          gcloud run jobs deploy migrate \
+            --image "$IMAGE_BASE/backend:$TAG" --region "${{ vars.GCP_REGION }}" \
+            --set-cloudsql-instances "${{ vars.CLOUDSQL_INSTANCE }}" \
+            --vpc-connector "${{ vars.VPC_CONNECTOR }}" \
+            --set-secrets "APP_DATABASE_URL=APP_DATABASE_URL:latest,OPENAI_API_KEY=OPENAI_API_KEY:latest,JWT_SECRET=JWT_SECRET:latest" \
+            --command sh --args "-c,npm run migrate -w apps/backend"
+          gcloud run jobs execute migrate --region "${{ vars.GCP_REGION }}" --wait
+
+      - name: Deploy backend
+        run: |
+          gcloud run deploy backend \
+            --image "$IMAGE_BASE/backend:$TAG" --region "${{ vars.GCP_REGION }}" \
+            --ingress internal --min-instances 1 \
+            --set-cloudsql-instances "${{ vars.CLOUDSQL_INSTANCE }}" \
+            --vpc-connector "${{ vars.VPC_CONNECTOR }}" \
+            --set-env-vars "REDIS_URL=${{ vars.REDIS_URL }},COOKIE_SECURE=true,LLM_PROVIDER=langchain,AUTH_ENABLED=true" \
+            --set-secrets "APP_DATABASE_URL=APP_DATABASE_URL:latest,OPENAI_API_KEY=OPENAI_API_KEY:latest,JWT_SECRET=JWT_SECRET:latest"
+
+      - name: Deploy frontend (public, proxies to backend)
+        run: |
+          BACKEND_URL=$(gcloud run services describe backend --region "${{ vars.GCP_REGION }}" --format='value(status.url)')
+          gcloud run deploy frontend \
+            --image "$IMAGE_BASE/frontend:$TAG" --region "${{ vars.GCP_REGION }}" \
+            --allow-unauthenticated --port 8080 \
+            --set-env-vars "BACKEND_URL=$BACKEND_URL"
+          FRONTEND_URL=$(gcloud run services describe frontend --region "${{ vars.GCP_REGION }}" --format='value(status.url)')
+          echo "Frontend: $FRONTEND_URL"
+          # Also set APP_PUBLIC_URL on the backend now that we know the public URL (for SSO redirects).
+          gcloud run services update backend --region "${{ vars.GCP_REGION }}" \
+            --update-env-vars "APP_PUBLIC_URL=$FRONTEND_URL"
+
+      - name: Smoke check
+        run: |
+          FRONTEND_URL=$(gcloud run services describe frontend --region "${{ vars.GCP_REGION }}" --format='value(status.url)')
+          curl -fsS "$FRONTEND_URL/api/health" && echo "  health OK"
