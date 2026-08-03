@@ -2,7 +2,7 @@ import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
 import { defineConfig } from 'vite';
 
-// Vite serves the chat UI. `@ttsr/shared` is aliased directly to its TypeScript
+// Vite serves the chat UI. `@dataassistant/shared` is aliased directly to its TypeScript
 // source (esbuild transpiles it), and `/api` is proxied to the Express backend
 // so the browser talks to a single origin in dev.
 export default defineConfig({
@@ -11,7 +11,7 @@ export default defineConfig({
   envDir: fileURLToPath(new URL('../../', import.meta.url)),
   resolve: {
     alias: {
-      '@ttsr/shared': fileURLToPath(new URL('../../packages/shared/src/index.ts', import.meta.url)),
+      '@dataassistant/shared': fileURLToPath(new URL('../../packages/shared/src/index.ts', import.meta.url)),
     },
   },
   server: {

@@ -26,7 +26,7 @@ export type ValidationResult =
       /** True if we wrapped the query to apply the LIMIT cap. */
       cappedApplied: boolean;
     }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; code?: 'scope' };
 
 /** Statement/DDL node types that must never appear anywhere in the tree. */
 const FORBIDDEN_NODE_TYPES = new Set<string>([
@@ -110,6 +110,8 @@ interface WalkResult {
   forbidden: string[];
   tables: Array<{ schema?: string; name: string }>;
   functions: string[];
+  /** Every column identifier referenced anywhere (for denied-column checks). */
+  columnRefs: string[];
   cteNames: Set<string>;
 }
 
@@ -141,6 +143,11 @@ function walk(node: unknown, acc: WalkResult): void {
       }
     }
 
+    if (type === 'ref') {
+      const name = obj.name;
+      if (typeof name === 'string' && name !== '*') acc.columnRefs.push(name.toLowerCase());
+    }
+
     if (type === 'call') {
       const fn = obj.function;
       if (fn && typeof fn === 'object') {
@@ -161,21 +168,44 @@ function walk(node: unknown, acc: WalkResult): void {
   for (const value of Object.values(obj)) walk(value, acc);
 }
 
-/** Read the top-level LIMIT literal, if any (handles SELECT and WITH...SELECT). */
-function topLevelLimit(stmt: Statement): number | null {
+/** The top-level SELECT node (handles both `SELECT …` and `WITH … SELECT …`). */
+function topLevelSelect(stmt: Statement): Record<string, unknown> | null {
   const select =
     stmt.type === 'select' ? stmt : stmt.type === 'with' ? (stmt.in as unknown) : null;
-  if (!select || typeof select !== 'object') return null;
-  const limit = (select as Record<string, unknown>).limit as Record<string, unknown> | undefined;
+  return select && typeof select === 'object' ? (select as Record<string, unknown>) : null;
+}
+
+/** Read the top-level LIMIT literal, if any (handles SELECT and WITH...SELECT). */
+function topLevelLimit(stmt: Statement): number | null {
+  const select = topLevelSelect(stmt);
+  if (!select) return null;
+  const limit = select.limit as Record<string, unknown> | undefined;
   const inner = limit?.limit as Record<string, unknown> | undefined;
   if (inner && inner.type === 'integer' && typeof inner.value === 'number') return inner.value;
   return null;
+}
+
+/**
+ * Does the RETURNED projection use a star (`SELECT *` or `SELECT t.*`)? We only
+ * inspect the top-level output columns — `count(*)` (a star inside a function
+ * call) and stars deep inside subqueries are fine; what we forbid is returning
+ * whole rows, which is unbounded in width and can leak columns.
+ */
+function projectsStar(stmt: Statement): boolean {
+  const select = topLevelSelect(stmt);
+  const columns = select?.columns;
+  if (!Array.isArray(columns)) return false;
+  return columns.some((col) => {
+    const expr = (col as Record<string, unknown>)?.expr as Record<string, unknown> | undefined;
+    return expr?.type === 'ref' && expr?.name === '*';
+  });
 }
 
 export function validateSql(
   rawSql: string,
   allowlist: Set<string>,
   maxRowLimit: number,
+  deniedColumns?: Set<string>,
 ): ValidationResult {
   const sql = cleanSql(rawSql);
   if (!sql) return { ok: false, reason: 'Empty SQL.' };
@@ -196,7 +226,7 @@ export function validateSql(
     return { ok: false, reason: `Only read-only SELECT queries are allowed (got "${stmt.type}").` };
   }
 
-  const acc: WalkResult = { forbidden: [], tables: [], functions: [], cteNames: new Set() };
+  const acc: WalkResult = { forbidden: [], tables: [], functions: [], columnRefs: [], cteNames: new Set() };
   walk(stmt, acc);
 
   if (acc.forbidden.length > 0) {
@@ -209,6 +239,25 @@ export function validateSql(
   const badFn = acc.functions.find((f) => FORBIDDEN_FUNCTIONS.has(f));
   if (badFn) {
     return { ok: false, reason: `Query uses a forbidden function: ${badFn}().` };
+  }
+
+  // Disallow `SELECT *` — the query must list the specific columns it needs, so
+  // results are bounded in width and never return columns the answer didn't ask
+  // for. (count(*) and other aggregates are unaffected.)
+  if (projectsStar(stmt)) {
+    return {
+      ok: false,
+      reason: 'SELECT * is not allowed — list the specific columns needed instead of returning whole rows.',
+    };
+  }
+
+  // Governed access scope: reject any reference to a restricted column. Combined
+  // with the SELECT * ban (columns must be named), this fails closed.
+  if (deniedColumns && deniedColumns.size > 0) {
+    const hit = acc.columnRefs.find((c) => deniedColumns.has(c));
+    if (hit) {
+      return { ok: false, reason: `Access to column "${hit}" is restricted for your role.`, code: 'scope' };
+    }
   }
 
   // Allowlist check: every real table reference must be a known table.

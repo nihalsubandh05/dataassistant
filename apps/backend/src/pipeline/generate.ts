@@ -1,5 +1,5 @@
 import { RunnableSequence } from '@langchain/core/runnables';
-import { estimateChatCost, toLangChainMessages, type ChatMessage, type TokenUsage } from '@ttsr/llm';
+import { estimateChatCost, toLangChainMessages, type ChatMessage, type TokenUsage } from '@dataassistant/llm';
 import { config } from '../config.js';
 import { chatModel } from '../services/llm.js';
 
@@ -32,7 +32,7 @@ function usageFrom(meta: { input_tokens?: number; output_tokens?: number; total_
 export async function generateQuery(messages: ChatMessage[]): Promise<GenerateOutput> {
   const chain = RunnableSequence.from([
     (msgs: ChatMessage[]) => toLangChainMessages(msgs),
-    chatModel({ temperature: 0 }),
+    chatModel({ temperature: 0, seed: 7 }),
   ]);
 
   const startTime = new Date();

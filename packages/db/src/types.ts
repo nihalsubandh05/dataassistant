@@ -1,20 +1,52 @@
 /** Row types for the app database and the introspected target schema. */
 
-export type Engine = 'postgres' | 'mongodb';
+/** Connector id backing a source (e.g. "postgres", "mongodb", "sqlite", …). Open-ended. */
+export type Engine = string;
+
+/** What a non-admin member is allowed to query within a source. Enforced at the
+ *  SQL-validation layer, before execution. */
+export interface AccessScope {
+  /** Allowed tables/collections; empty/absent means all tables are allowed. */
+  tables?: string[];
+  /** Column names members may NOT query (name-based, fail-closed). */
+  deniedColumns?: string[];
+  /** Row-level security rules: for a member, rows of `table` are filtered to
+   *  `column` = the value of the member's `attribute` (e.g. region). Enforced by
+   *  rewriting the query; a member missing the attribute is denied (fail-closed). */
+  rowRules?: RowRule[];
+}
+
+/** One row-level security rule tying a table's column to a user attribute. */
+export interface RowRule {
+  table: string;
+  column: string;
+  attribute: string;
+}
 
 export interface DataSourceRow {
   id: string;
   name: string;
-  /** Query engine backing this source. */
+  /** Organization that owns this source (tenant isolation). */
+  orgId: string | null;
+  /** Connector id backing this source. */
   engine: Engine;
   /** Currency symbol for money values in this source (e.g. "₹" or "$"). */
   currency: string;
   /** One-line domain description (generated at index time) for LLM routing. */
   description: string | null;
+  /** Admin-authored notes about this source — extra context the LLM uses when
+   *  routing and generating queries. Never overwritten by indexing. */
+  instructions: string | null;
+  /** Governed access scope for non-admin members (null = full access). */
+  accessScope: AccessScope | null;
+  /** Who can see/query this source: 'everyone' (default) or 'admins' only. */
+  visibility: SourceVisibility;
   /** Read-only connection URL/URI to the target database. */
   connectionUrl: string;
   lastIndexedAt: Date | null;
 }
+
+export type SourceVisibility = 'everyone' | 'admins';
 
 export interface ColumnInfo {
   name: string;

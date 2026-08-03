@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
-/** Collapsible view of the generated SQL — transparency for trust. */
-export function SqlDisclosure({ sql }: { sql: string }) {
+/** Collapsible view of the generated query — transparency for trust. */
+export function SqlDisclosure({ sql, label = 'View generated query' }: { sql: string; label?: string }) {
   const [copied, setCopied] = useState(false);
 
   const copy = async () => {
@@ -17,7 +17,7 @@ export function SqlDisclosure({ sql }: { sql: string }) {
   return (
     <details className="sql-disclosure">
       <summary>
-        <span>View generated SQL</span>
+        <span>{label}</span>
       </summary>
       <div className="sql-body">
         <button type="button" className="sql-copy" onClick={copy}>

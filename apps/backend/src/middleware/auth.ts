@@ -1,10 +1,10 @@
 import type { NextFunction, Request, Response } from 'express';
 import { config } from '../config.js';
-import { verifyToken, type AuthTokenPayload } from '../services/auth.js';
+import { getOrCreateDefaultOrgId, verifyToken, type AuthTokenPayload } from '../services/auth.js';
 
 declare module 'express-serve-static-core' {
   interface Request {
-    user?: AuthTokenPayload;
+    auth?: AuthTokenPayload;
   }
 }
 
@@ -20,17 +20,23 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     res.status(401).json({ error: 'Not authenticated' });
     return;
   }
-  req.user = payload;
+  req.auth = payload;
   next();
 }
 
-/** Require an authenticated admin. */
+/** Require an owner or admin in the active organization. */
 export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
   requireAuth(req, res, () => {
-    if (config.auth.enabled && req.user?.role !== 'admin') {
+    const role = req.auth?.role;
+    if (config.auth.enabled && role !== 'admin' && role !== 'owner') {
       res.status(403).json({ error: 'Admin access required' });
       return;
     }
     next();
   });
+}
+
+/** The active org for a request — the session's org, or the default (auth off). */
+export async function activeOrgId(req: Request): Promise<string> {
+  return req.auth?.orgId ?? (await getOrCreateDefaultOrgId());
 }

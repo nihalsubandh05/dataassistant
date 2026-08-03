@@ -1,5 +1,5 @@
-import type { RetrievedChunk } from '@ttsr/db';
-import type { TokenUsage } from '@ttsr/llm';
+import type { RetrievedChunk } from '@dataassistant/db';
+import type { TokenUsage } from '@dataassistant/llm';
 import { llm } from '../services/llm.js';
 
 export interface RerankResult {

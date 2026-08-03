@@ -1,0 +1,93 @@
+# ============================================================================
+#  Data Assistant — self-hosted stack (pre-built images).
+#
+#  Runs the whole product on your own server. Nothing calls our infrastructure;
+#  your data stays on this machine. Uses the published images from GHCR, so you
+#  do NOT need the source code — just this file and a .env.
+#
+#  Quick start (on any machine with Docker):
+#     curl -O https://raw.githubusercontent.com/nihalsubandh05/dataassistant/main/docker-compose.selfhost.yml
+#     curl -o .env https://raw.githubusercontent.com/nihalsubandh05/dataassistant/main/.env.example
+#     # edit .env: OPENAI_API_KEY (or a BYO-LLM in the UI), JWT_SECRET, ADMIN_*
+#     docker compose -f docker-compose.selfhost.yml up -d
+#     open http://localhost:8080
+#
+#  Pin a version with IMAGE_TAG (e.g. IMAGE_TAG=v0.1.0) instead of :latest.
+#  To use your OWN managed Postgres/Redis instead of the bundled containers,
+#  set APP_DATABASE_URL / REDIS_URL to point at them and remove the appdb/cache
+#  services below.
+# ============================================================================
+name: data-assistant
+
+services:
+  appdb:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: raguser
+      POSTGRES_PASSWORD: ${APP_DB_PASSWORD:-ragpass}
+      POSTGRES_DB: ragapp
+    volumes:
+      - appdb_data:/var/lib/postgresql/data # your data lives here, on this disk
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U raguser -d ragapp']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  cache:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--save', '', '--appendonly', 'no']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    image: ghcr.io/nihalsubandh05/dataassistant-backend:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    # Migrations are idempotent — they also create the pgvector extension.
+    command: ['sh', '-c', 'npm run migrate -w apps/backend && npm run start -w apps/backend']
+    environment:
+      PORT: 8080
+      APP_DATABASE_URL: ${APP_DATABASE_URL:-postgres://raguser:${APP_DB_PASSWORD:-ragpass}@appdb:5432/ragapp}
+      REDIS_URL: ${REDIS_URL:-redis://cache:6379}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?set OPENAI_API_KEY in .env}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      LLM_PROVIDER: ${LLM_PROVIDER:-langchain}
+      AUTH_ENABLED: 'true'
+      JWT_SECRET: ${JWT_SECRET:?set a long random JWT_SECRET in .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false} # set true behind HTTPS
+      SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
+      APP_URL: ${APP_URL:-http://localhost:8080}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      LANGFUSE_ENABLED: ${LANGFUSE_ENABLED:-false}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
+      UPLOAD_DIR: /app/data/uploads
+    volumes:
+      - uploads_data:/app/data/uploads
+    extra_hosts:
+      - 'host.docker.internal:host-gateway' # reach DBs on the host, if any
+    depends_on:
+      appdb: { condition: service_healthy }
+      cache: { condition: service_healthy }
+
+  frontend:
+    image: ghcr.io/nihalsubandh05/dataassistant-frontend:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      BACKEND_URL: http://backend:8080
+    depends_on:
+      - backend
+    ports:
+      - '${APP_PORT:-8080}:8080'
+
+volumes:
+  appdb_data:
+  uploads_data:

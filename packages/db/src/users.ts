@@ -1,6 +1,7 @@
 import type pg from 'pg';
 
-export type UserRole = 'admin' | 'user';
+/** Role a user holds within an organization. */
+export type UserRole = 'owner' | 'admin' | 'member';
 
 /** Full user row incl. password hash — for verification only, never sent out. */
 export interface UserRow {
@@ -12,6 +13,9 @@ export interface UserRow {
   passwordHash: string;
 }
 
+/** Per-user attributes referenced by row-level security policies (e.g. region). */
+export type UserAttributes = Record<string, string>;
+
 /** Safe user projection returned to clients. */
 export interface PublicUser {
   id: string;
@@ -19,6 +23,7 @@ export interface PublicUser {
   name: string | null;
   role: UserRole;
   active: boolean;
+  attributes: UserAttributes;
   createdAt: string;
 }
 
@@ -29,10 +34,11 @@ interface UserDbRow {
   role: string;
   active: boolean;
   password_hash: string;
+  attributes: UserAttributes | null;
   created_at: Date;
 }
 
-const asRole = (r: string): UserRole => (r === 'admin' ? 'admin' : 'user');
+const asRole = (r: string): UserRole => (r === 'owner' ? 'owner' : r === 'admin' ? 'admin' : 'member');
 
 function toRow(r: UserDbRow): UserRow {
   return {
@@ -52,6 +58,7 @@ function toPublic(r: UserDbRow): PublicUser {
     name: r.name,
     role: asRole(r.role),
     active: r.active,
+    attributes: r.attributes ?? {},
     createdAt: r.created_at.toISOString(),
   };
 }
@@ -63,8 +70,8 @@ export async function createUser(
   const { rows } = await pool.query<UserDbRow>(
     `INSERT INTO users (email, password_hash, name, role)
      VALUES (lower($1), $2, $3, $4)
-     RETURNING id::text, email, name, role, active, password_hash, created_at`,
-    [input.email, input.passwordHash, input.name ?? null, input.role ?? 'user'],
+     RETURNING id::text, email, name, role, active, password_hash, attributes, created_at`,
+    [input.email, input.passwordHash, input.name ?? null, input.role ?? 'member'],
   );
   return toPublic(rows[0]!);
 }
@@ -89,7 +96,7 @@ export async function getUserById(pool: pg.Pool, id: string): Promise<UserRow | 
 
 export async function listUsers(pool: pg.Pool): Promise<PublicUser[]> {
   const { rows } = await pool.query<UserDbRow>(
-    `SELECT id::text, email, name, role, active, password_hash, created_at
+    `SELECT id::text, email, name, role, active, password_hash, attributes, created_at
        FROM users ORDER BY created_at`,
   );
   return rows.map(toPublic);
@@ -98,4 +105,31 @@ export async function listUsers(pool: pg.Pool): Promise<PublicUser[]> {
 export async function countUsers(pool: pg.Pool): Promise<number> {
   const { rows } = await pool.query<{ count: number }>('SELECT count(*)::int AS count FROM users');
   return rows[0]?.count ?? 0;
+}
+
+/** A user's row-security attributes (e.g. {"region":"East"}). Empty if none. */
+export async function getUserAttributes(pool: pg.Pool, userId: string): Promise<UserAttributes> {
+  const { rows } = await pool.query<{ attributes: UserAttributes | null }>(
+    'SELECT attributes FROM users WHERE id = $1::bigint',
+    [userId],
+  );
+  return rows[0]?.attributes ?? {};
+}
+
+/** Replace a user's attributes (admin-managed). Values are coerced to strings. */
+export async function setUserAttributes(
+  pool: pg.Pool,
+  userId: string,
+  attributes: UserAttributes,
+): Promise<UserAttributes> {
+  const clean: UserAttributes = {};
+  for (const [k, v] of Object.entries(attributes)) {
+    const key = k.trim();
+    if (key) clean[key] = String(v);
+  }
+  const { rows } = await pool.query<{ attributes: UserAttributes | null }>(
+    'UPDATE users SET attributes = $2::jsonb WHERE id = $1::bigint RETURNING attributes',
+    [userId, JSON.stringify(clean)],
+  );
+  return rows[0]?.attributes ?? {};
 }

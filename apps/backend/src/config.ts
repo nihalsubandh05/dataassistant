@@ -41,23 +41,25 @@ const EnvSchema = z.object({
   LANGFUSE_SECRET_KEY: z.string().optional(),
   LANGFUSE_BASE_URL: z.string().url().default('https://cloud.langfuse.com'),
 
-  // Databases
+  // The app's own database (metadata + pgvector). Data sources are added by admins
+  // through the UI, not via env.
   APP_DATABASE_URL: z.string().min(1, 'APP_DATABASE_URL is required'),
-  // Primary (Postgres) source — the transactional store.
-  TARGET_DATABASE_URL: z.string().min(1, 'TARGET_DATABASE_URL is required'),
-  TARGET_SOURCE_ID: z.string().default('sales'),
-  TARGET_SOURCE_NAME: z.string().default('Sales (Postgres)'),
-  TARGET_SOURCE_CURRENCY: z.string().default('₹'),
-  // Optional second (MongoDB) source — the product catalog + reviews.
-  MONGO_DATABASE_URL: z.string().optional(),
-  MONGO_SOURCE_ID: z.string().default('catalog'),
-  MONGO_SOURCE_NAME: z.string().default('Product catalog (MongoDB)'),
-  MONGO_SOURCE_CURRENCY: z.string().default('₹'),
 
   // Pipeline tuning
   PORT: intWithDefault(4000),
   MAX_ROW_LIMIT: intWithDefault(1000),
   STATEMENT_TIMEOUT_MS: intWithDefault(8000),
+  // Reject queries whose planner-estimated cost exceeds this before executing
+  // them against the target DB (protects it from pathological scans). Postgres
+  // cost units; 0 disables the gate (statement_timeout still applies).
+  MAX_QUERY_COST: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined ? 1_000_000 : Number.parseInt(v, 10)))
+    .pipe(z.number().int().min(0)),
+  // Cross-connector governor: caps load on ANY connected data source.
+  MAX_CONCURRENT_QUERIES_PER_SOURCE: intWithDefault(4),
+  MAX_QUERIES_PER_MINUTE_PER_SOURCE: intWithDefault(120),
   SELF_CORRECT_MAX_RETRIES: z
     .string()
     .optional()
@@ -67,6 +69,12 @@ const EnvSchema = z.object({
   // Retrieve this many candidate chunks by vector, then rerank down to TOP_K.
   RETRIEVAL_CANDIDATES: intWithDefault(12),
   RERANK_ENABLED: boolish(true),
+  // The router makes ONE grounded decision (intent + presentation + source) over
+  // the nearest chunks retrieved across ALL sources. This is how many to retrieve.
+  ROUTER_CANDIDATES: intWithDefault(16),
+  // Sample a few example values per source at index time to improve routing
+  // (which source contains an entity). Set false for stricter data minimization.
+  ROUTING_VALUE_SAMPLING: boolish(true),
   CACHE_ENABLED: boolish(true),
   CACHE_TTL_SECONDS: intWithDefault(3600),
   // Redis backs the query cache, rate limiter, and LLM response cache.
@@ -75,13 +83,25 @@ const EnvSchema = z.object({
   RATE_LIMIT_MAX: intWithDefault(30),
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error']).default('info'),
 
-  // Auth (email/password login; admin provisions users).
+  // Auth (email/password login; admins invite members into an organization).
   AUTH_ENABLED: boolish(true),
   JWT_SECRET: z.string().default('dev-insecure-change-me'),
   COOKIE_SECURE: boolish(false),
+  // Public self-serve signup (cloud edition). Off for self-hosted.
+  SIGNUP_ENABLED: boolish(false),
+  // Base URL of the app, used to build invitation links.
+  APP_URL: z.string().url().default('http://localhost:5173'),
+  // Public origin the browser reaches the app at (e.g. https://app.company.com).
+  // Used to build the SSO/OIDC redirect URI. If unset, derived from the request.
+  APP_PUBLIC_URL: z.string().url().optional(),
   // Seed this admin on migrate if it doesn't exist (bootstrap the first login).
   ADMIN_EMAIL: z.string().email().optional(),
   ADMIN_PASSWORD: z.string().optional(),
+
+  // Uploaded files (CSV/Excel) are converted to SQLite databases stored here.
+  UPLOAD_DIR: z.string().default('data/uploads'),
+  // Cap on rows ingested from a single uploaded file (guards memory + disk).
+  UPLOAD_MAX_ROWS: intWithDefault(200000),
 });
 
 function loadConfig() {
@@ -119,22 +139,19 @@ function loadConfig() {
     },
     db: {
       appUrl: env.APP_DATABASE_URL,
-      targetUrl: env.TARGET_DATABASE_URL,
-      initialSourceId: env.TARGET_SOURCE_ID,
-      initialSourceName: env.TARGET_SOURCE_NAME,
-      initialSourceCurrency: env.TARGET_SOURCE_CURRENCY,
-      mongoUrl: env.MONGO_DATABASE_URL,
-      mongoSourceId: env.MONGO_SOURCE_ID,
-      mongoSourceName: env.MONGO_SOURCE_NAME,
-      mongoSourceCurrency: env.MONGO_SOURCE_CURRENCY,
     },
     pipeline: {
       maxRowLimit: env.MAX_ROW_LIMIT,
       statementTimeoutMs: env.STATEMENT_TIMEOUT_MS,
+      maxQueryCost: env.MAX_QUERY_COST,
+      maxConcurrentPerSource: env.MAX_CONCURRENT_QUERIES_PER_SOURCE,
+      maxPerMinutePerSource: env.MAX_QUERIES_PER_MINUTE_PER_SOURCE,
       selfCorrectMaxRetries: env.SELF_CORRECT_MAX_RETRIES,
       retrievalTopK: env.RETRIEVAL_TOP_K,
       retrievalCandidates: env.RETRIEVAL_CANDIDATES,
       rerankEnabled: env.RERANK_ENABLED,
+      routerCandidates: env.ROUTER_CANDIDATES,
+      valueSampling: env.ROUTING_VALUE_SAMPLING,
       cacheEnabled: env.CACHE_ENABLED,
       cacheTtlSeconds: env.CACHE_TTL_SECONDS,
     },
@@ -148,8 +165,18 @@ function loadConfig() {
       enabled: env.AUTH_ENABLED,
       jwtSecret: env.JWT_SECRET,
       cookieSecure: env.COOKIE_SECURE,
+      signupEnabled: env.SIGNUP_ENABLED,
+      appUrl: env.APP_URL,
+      publicUrl: env.APP_PUBLIC_URL,
       adminEmail: env.ADMIN_EMAIL,
       adminPassword: env.ADMIN_PASSWORD,
+    },
+    uploads: {
+      // Resolve relative to the repo root (backend runs from apps/backend).
+      dir: path.isAbsolute(env.UPLOAD_DIR)
+        ? env.UPLOAD_DIR
+        : path.resolve(here, '../../../', env.UPLOAD_DIR),
+      maxRows: env.UPLOAD_MAX_ROWS,
     },
   };
 }

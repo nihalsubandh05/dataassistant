@@ -11,8 +11,8 @@
  * Prereqs: docker up, migrate, index, and the backend running with a real key.
  *   npm run eval
  */
-import { createTargetPool, type Pool } from '@ttsr/db';
-import type { QueryResult, StreamEvent } from '@ttsr/shared';
+import { createTargetPool, type Pool } from '@dataassistant/db';
+import type { QueryResult, StreamEvent } from '@dataassistant/shared';
 import { config as loadEnv } from 'dotenv';
 import { MongoClient } from 'mongodb';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';

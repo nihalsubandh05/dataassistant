@@ -1,4 +1,4 @@
-import { listDataSources } from '@ttsr/db';
+import { listDataSources } from '@dataassistant/db';
 import { shutdownEngines } from '../engines/index.js';
 import { indexSource } from '../indexing/indexer.js';
 import { logger } from '../logger.js';
