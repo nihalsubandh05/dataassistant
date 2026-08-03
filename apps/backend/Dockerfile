@@ -2,7 +2,7 @@
 #   docker build -f apps/backend/Dockerfile -t dataassistant-backend .
 #
 # Runs the Express pipeline via tsx. Reads all config from the environment
-# (Cloud Run injects PORT; the app listens on it). No .env is baked in.
+# (the platform sets PORT; the app listens on it). No .env is baked in.
 FROM node:24-alpine
 
 WORKDIR /app
@@ -24,6 +24,6 @@ RUN npm ci
 COPY packages ./packages
 COPY apps/backend ./apps/backend
 
-# Cloud Run sets PORT (default 8080); config reads it.
+# The platform sets PORT (default 8080); config reads it.
 EXPOSE 8080
 CMD ["npm", "run", "start", "--workspace", "apps/backend"]

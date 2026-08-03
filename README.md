@@ -42,8 +42,7 @@ summary.
 - **Backend:** Node ≥ 22 + Express + TypeScript, LangChain (LCEL) → OpenAI
 - **Data:** PostgreSQL + **pgvector**, MongoDB, embedded **SQLite** (`node:sqlite`,
   backs file uploads), **Redis**
-- **Infra:** Docker Compose, npm workspaces monorepo; deploys self-hosted or to
-  managed cloud (Cloud Run + Cloud SQL)
+- **Infra:** Docker Compose, npm workspaces monorepo; self-hosted deployment
 
 ## Run it (self-hosted)
 
@@ -84,9 +83,8 @@ One codebase, two ways to run it:
 
 - **Self-hosted (open source)** — everything in this repo. `docker compose up`,
   bring your own Postgres/Redis/OpenAI, own your data end to end.
-- **Managed cloud** — the same app run as a service (self-serve signup, managed
-  data services). Enable public signup with `SIGNUP_ENABLED=true`; deploy to
-  managed infrastructure per [DEPLOY.md](./DEPLOY.md).
+- **Managed cloud** — a hosted version of the same app (self-serve signup via
+  `SIGNUP_ENABLED=true`).
 
 ## Connectors
 
@@ -107,7 +105,7 @@ infra/           Docker Compose + database seed scripts
 eval/            golden-question accuracy harness
 ```
 
-Deployment (GCP Cloud Run + managed data services): see [DEPLOY.md](./DEPLOY.md).
+Self-hosting: see [SELF_HOSTING.md](./SELF_HOSTING.md).
 
 ## Notes
 

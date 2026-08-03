@@ -12,8 +12,8 @@
 #
 #  Migrations run automatically on backend start (they also create the pgvector
 #  extension). Uploaded files persist in the `uploads_data` volume. To run
-#  pre-built images without the source, use docker-compose.selfhost.yml. For
-#  managed cloud (Cloud Run etc.), see DEPLOY.md.
+#  pre-built images without the source, use docker-compose.selfhost.yml — see
+#  SELF_HOSTING.md.
 # ============================================================================
 name: data-assistant
 

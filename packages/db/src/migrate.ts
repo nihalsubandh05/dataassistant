@@ -380,7 +380,7 @@ export async function runMigrations(
   try {
     // pgvector must exist before any migration that declares a `vector` column.
     // Doing it here (idempotent) makes the schema self-contained — a self-hosted
-    // stack needs no init seed file. On managed Postgres (e.g. Cloud SQL) the
+    // stack needs no init seed file. On a managed Postgres the
     // app role must be allowed to create it, or run `CREATE EXTENSION vector` once.
     await client.query('CREATE EXTENSION IF NOT EXISTS vector');
 
