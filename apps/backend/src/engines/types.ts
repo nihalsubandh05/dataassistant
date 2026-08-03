@@ -1,6 +1,6 @@
-import type { ChunkMetadata, RetrievedChunk } from '@ttsr/db';
-import type { ChatMessage } from '@ttsr/llm';
-import type { ColumnMeta, Engine as EngineKind, Row } from '@ttsr/shared';
+import type { ChunkMetadata, RetrievedChunk } from '@dataassistant/db';
+import type { ChatMessage } from '@dataassistant/llm';
+import type { ColumnMeta, Engine as EngineKind, Row } from '@dataassistant/shared';
 
 /**
  * Engine abstraction. The pipeline is engine-agnostic: it retrieves schema
@@ -16,12 +16,24 @@ export interface EngineEntity {
   metadata: ChunkMetadata;
   /** Structured text fed to the describer LLM to produce the embedded summary. */
   describeInput: string;
+  /** A few example values ("Example values — <column>: [<value>, …]") appended to
+   *  the embedded content so the router can match an entity to the source that
+   *  actually contains it. Optional. */
+  valueHints?: string;
 }
 
 export interface EngineExecResult {
   rows: Row[];
   columns: ColumnMeta[];
   rowCount: number;
+}
+
+/** Planner's estimate for a query, obtained WITHOUT executing it. */
+export interface CostEstimate {
+  /** The engine's own cost units (Postgres planner "Total Cost"). */
+  totalCost: number;
+  /** Estimated rows the query will process/return. */
+  planRows: number;
 }
 
 export type EngineValidation =
@@ -34,12 +46,14 @@ export type EngineValidation =
       referenced: string[];
       cappedApplied: boolean;
     }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; code?: 'scope' };
 
 export interface Engine {
   readonly kind: EngineKind;
   /** Label for the query language, e.g. "SQL" or "MongoDB aggregation". */
   readonly queryLabel: string;
+  /** What one schema unit is called for this source, e.g. "table" or "collection". */
+  readonly entityNoun: string;
 
   /** Introspect the target into entities to describe + embed (indexing). */
   introspect(): Promise<EngineEntity[]>;
@@ -59,8 +73,21 @@ export interface Engine {
     maxRows: number,
   ): ChatMessage[];
 
-  /** Hard security gate (read-only, allowlisted, row-capped). */
-  validate(rawQuery: string, allowlist: Set<string>, maxRows: number): EngineValidation;
+  /** Hard security gate (read-only, allowlisted, row-capped). `deniedColumns`
+   *  (governed access scope for non-admin members) rejects restricted columns. */
+  validate(
+    rawQuery: string,
+    allowlist: Set<string>,
+    maxRows: number,
+    deniedColumns?: Set<string>,
+  ): EngineValidation;
+
+  /**
+   * Estimate a validated query's cost WITHOUT running it (e.g. Postgres EXPLAIN).
+   * Used to reject pathologically expensive queries before they touch the target
+   * DB. Returns null if the engine can't estimate (the gate is then skipped).
+   */
+  estimateCost?(query: string): Promise<CostEstimate | null>;
 
   /** Execute a validated query against the target (read-only). */
   execute(query: string): Promise<EngineExecResult>;

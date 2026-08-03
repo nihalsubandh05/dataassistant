@@ -30,3 +30,12 @@ infra/pgdata/
 
 # eval output
 eval/results/
+
+# Uploaded files converted to SQLite databases
+data/
+
+# Local test data (sample files for manual testing)
+testdata/
+
+# Local Claude Code agent config
+.claude/

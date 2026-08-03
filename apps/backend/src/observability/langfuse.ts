@@ -1,5 +1,5 @@
 import { Langfuse } from 'langfuse';
-import type { TokenUsage } from '@ttsr/llm';
+import type { TokenUsage } from '@dataassistant/llm';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 

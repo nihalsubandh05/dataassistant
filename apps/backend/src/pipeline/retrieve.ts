@@ -1,4 +1,4 @@
-import { searchSchemaChunks, type Pool, type RetrievedChunk } from '@ttsr/db';
+import { searchSchemaChunks, type Pool, type RetrievedChunk } from '@dataassistant/db';
 
 /**
  * RAG retrieval: similarity-search the source's embedded schema chunks with the

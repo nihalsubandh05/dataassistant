@@ -1,0 +1,52 @@
+name: CI
+
+# Runs on every PR and on branch pushes (main is handled by publish.yml, which
+# also runs these checks before shipping images).
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck + build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck all workspaces
+        run: |
+          npx tsc -p packages/shared/tsconfig.json --noEmit
+          npx tsc -p packages/db/tsconfig.json --noEmit
+          npx tsc -p packages/llm/tsconfig.json --noEmit
+          npx tsc -p apps/backend/tsconfig.json --noEmit
+          npx tsc -p apps/frontend/tsconfig.json --noEmit
+
+      - name: Unit checks (pure, no services)
+        run: |
+          npx tsx apps/backend/src/pipeline/rowSecurity.test.mts
+          npx tsx apps/backend/src/engines/mongo-validate.test.mts
+
+      - name: Build frontend
+        run: npm run build --workspace apps/frontend
+
+  images:
+    name: Docker images build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend image
+        run: docker build -f apps/backend/Dockerfile -t dataassistant-backend:ci .
+      - name: Build frontend image
+        run: docker build -f apps/frontend/Dockerfile -t dataassistant-frontend:ci .

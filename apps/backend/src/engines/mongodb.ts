@@ -1,12 +1,37 @@
-import type { DataSourceRow, RetrievedChunk } from '@ttsr/db';
-import type { ChatMessage } from '@ttsr/llm';
-import type { ColumnMeta, ColumnType, Row } from '@ttsr/shared';
+import type { DataSourceRow, RetrievedChunk } from '@dataassistant/db';
+import type { ChatMessage } from '@dataassistant/llm';
+import type { ColumnMeta, ColumnType, Row } from '@dataassistant/shared';
 import { MongoClient, ObjectId, type Db } from 'mongodb';
 import { config } from '../config.js';
 import { validateMongoPipeline } from './mongo-validate.js';
 import type { Engine, EngineEntity, EngineExecResult, EngineValidation } from './types.js';
 
 const SAMPLE_SIZE = 120;
+
+/** Find any restricted field referenced in a pipeline — as an object key (field
+ *  name, skipping $operators) or a "$field" reference. Fails closed. */
+function findDeniedField(node: unknown, denied: Set<string>): string | null {
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const hit = findDeniedField(item, denied);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (node && typeof node === 'object') {
+    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+      if (!key.startsWith('$') && denied.has(key.split('.')[0]!.toLowerCase())) return key;
+      const hit = findDeniedField(value, denied);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (typeof node === 'string' && node.startsWith('$')) {
+    const field = node.slice(1).split('.')[0]!.toLowerCase();
+    if (denied.has(field)) return field;
+  }
+  return null;
+}
 
 interface MongoFieldInfo {
   path: string;
@@ -75,6 +100,7 @@ function flattenValue(value: unknown): unknown {
 export class MongoEngine implements Engine {
   readonly kind = 'mongodb' as const;
   readonly queryLabel = 'MongoDB aggregation';
+  readonly entityNoun = 'collection';
   private readonly client: MongoClient;
   private readonly dbName: string;
   private connected = false;
@@ -113,10 +139,30 @@ export class MongoEngine implements Engine {
       const fields = inferFields(docs);
       const metadata: MongoCollectionMeta = { fields, approxCount };
       const fieldLines = fields.map((f) => `  - ${f.path}: ${f.types.join('|') || 'unknown'}`).join('\n');
+      // A few example string values (from the docs already sampled) so the
+      // router knows which collection actually CONTAINS an entity.
+      let hintLine = '';
+      if (config.pipeline.valueSampling) {
+        const hints: string[] = [];
+        for (const f of fields) {
+          if (hints.length >= 4 || f.path === '_id' || f.path.includes('.') || !f.types.includes('string')) {
+            continue;
+          }
+          const seen = new Set<string>();
+          for (const d of docs) {
+            const v = d[f.path];
+            if (typeof v === 'string' && v.trim() && v.length <= 40) seen.add(v.trim());
+            if (seen.size >= 5) break;
+          }
+          if (seen.size > 0) hints.push(`${f.path}: [${[...seen].join(', ')}]`);
+        }
+        if (hints.length > 0) hintLine = `\nExample values — ${hints.join('; ')}`;
+      }
       entities.push({
         name,
         metadata: metadata as unknown as Record<string, unknown>,
-        describeInput: `MongoDB collection "${name}" (~${approxCount} documents)\nFields (name: type):\n${fieldLines}`,
+        describeInput: `MongoDB collection "${name}" (~${approxCount} documents)\nFields (name: type):\n${fieldLines}${hintLine}`,
+        ...(hintLine ? { valueHints: hintLine.trim() } : {}),
       });
     }
     return entities;
@@ -158,9 +204,11 @@ export class MongoEngine implements Engine {
 - Use only the collections and fields provided in the schema context. Do not invent fields.
 - The pipeline MUST be read-only. Allowed stages: $match, $group, $sort, $project, $limit, $skip, $count, $unwind, $sortByCount, $addFields, $set, $facet, $bucket, $lookup, $replaceRoot. NEVER use $out, $merge, $where, $function, or $accumulator.
 - Always include a $limit stage with value <= ${maxRows} (append one at the end if needed).
-- Money values are in Indian Rupees (₹).
 - For relative dates use aggregation date math against "$$NOW", e.g. { "$match": { "created_at": { "$gte": { "$dateSubtract": { "startDate": "$$NOW", "unit": "day", "amount": 90 } } } } }.
-- Prefer $group for aggregations and $sort + $limit for "top N" questions. Rename computed fields with clear names via $project.`;
+- Prefer $group for aggregations and $sort + $limit for "top N" questions. Rename computed fields with clear names via $project.
+- When filtering by a name/title/label the user typed, match case-insensitively and allow partial matches using a regex, e.g. { "$match": { "title": { "$regex": "value", "$options": "i" } } }, unless an exact match is clearly intended — this keeps lookups robust to spacing and capitalization.
+- For a question about ONE specific item ("details about X"), $match it and $project its descriptive fields so the answer has real detail.
+- Always $project only the fields needed to answer — do not return whole documents, especially for large collections. Exclude _id unless it's meaningful.`;
   }
 
   buildGenerationMessages(question: string, schemaContext: string, maxRows: number): ChatMessage[] {
@@ -199,9 +247,20 @@ export class MongoEngine implements Engine {
     ];
   }
 
-  validate(rawQuery: string, allowlist: Set<string>, maxRows: number): EngineValidation {
+  validate(
+    rawQuery: string,
+    allowlist: Set<string>,
+    maxRows: number,
+    deniedColumns?: Set<string>,
+  ): EngineValidation {
     const v = validateMongoPipeline(rawQuery, allowlist, maxRows);
     if (!v.ok) return { ok: false, reason: v.reason };
+    // Governed scope: reject any restricted field referenced anywhere in the
+    // pipeline (name-based, fails closed — mirrors the SQL denied-column check).
+    if (deniedColumns && deniedColumns.size > 0) {
+      const hit = findDeniedField(v.pipeline, deniedColumns);
+      if (hit) return { ok: false, reason: `Access to field "${hit}" is restricted for your role.`, code: 'scope' };
+    }
     const spec = { collection: v.collection, pipeline: v.pipeline };
     return {
       ok: true,

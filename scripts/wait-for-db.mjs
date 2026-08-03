@@ -2,7 +2,7 @@
 // Blocks until both Postgres containers report healthy (used by `npm run setup`).
 import { execSync } from 'node:child_process';
 
-const services = ['ttsr_targetdb', 'ttsr_appdb', 'ttsr_catalogdb'];
+const services = ['dataassistant_targetdb', 'dataassistant_appdb', 'dataassistant_catalogdb'];
 const timeoutMs = 90_000;
 const start = Date.now();
 

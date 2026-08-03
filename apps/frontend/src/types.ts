@@ -1,4 +1,4 @@
-import type { ChartSpec, ColumnMeta, PipelineStage, QueryResult, Row } from '@ttsr/shared';
+import type { ChartSpec, ColumnMeta, PipelineStage, QueryResult, Row } from '@dataassistant/shared';
 
 export type StageState = 'pending' | 'active' | 'done' | 'error';
 
@@ -26,6 +26,12 @@ export const STAGE_LABELS: Record<PipelineStage, string> = {
 export interface Turn {
   id: string;
   question: string;
+  /** How this message is answered: 'chat' (conversational) or 'data' (queried). */
+  kind?: 'data' | 'chat';
+  /** How the answer is shown: 'table', 'text' explanation, or a 'chart'. */
+  presentation?: 'table' | 'text' | 'chart';
+  /** A file the user asked to download the result as. */
+  download?: 'none' | 'csv' | 'excel';
   sourceName?: string;
   engine?: string;
   currency?: string;
@@ -37,6 +43,8 @@ export interface Turn {
   rows?: Row[];
   rowCount?: number;
   chart?: ChartSpec | null;
+  /** LLM-generated Vega-Lite spec (JSON string, no data) for any chart type. */
+  vegaSpec?: string | null;
   /** True if the user's question asked for a chart (drives default display). */
   chartRequested: boolean;
   summary: string;
