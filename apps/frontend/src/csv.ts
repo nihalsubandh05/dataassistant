@@ -1,4 +1,4 @@
-import type { ColumnMeta, Row } from '@ttsr/shared';
+import type { ColumnMeta, Row } from '@dataassistant/shared';
 
 /**
  * Escape a value for CSV. Also neutralizes spreadsheet formula injection: a cell

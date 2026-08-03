@@ -16,7 +16,7 @@ import {
   setUserAttributes,
   upsertOrgSso,
   type UserRole,
-} from '@ttsr/db';
+} from '@dataassistant/db';
 import {
   AcceptInviteRequestSchema,
   CreateUserRequestSchema,
@@ -27,7 +27,7 @@ import {
   SsoLookupResponseSchema,
   UpdateSsoConfigRequestSchema,
   UpdateUserAttributesRequestSchema,
-} from '@ttsr/shared';
+} from '@dataassistant/shared';
 import { randomBytes } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import { config } from '../config.js';

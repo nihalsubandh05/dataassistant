@@ -1,4 +1,4 @@
-import type { Row } from '@ttsr/shared';
+import type { Row } from '@dataassistant/shared';
 import { logger } from '../logger.js';
 import { redis } from './redis.js';
 

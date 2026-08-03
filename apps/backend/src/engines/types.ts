@@ -1,6 +1,6 @@
-import type { ChunkMetadata, RetrievedChunk } from '@ttsr/db';
-import type { ChatMessage } from '@ttsr/llm';
-import type { ColumnMeta, Engine as EngineKind, Row } from '@ttsr/shared';
+import type { ChunkMetadata, RetrievedChunk } from '@dataassistant/db';
+import type { ChatMessage } from '@dataassistant/llm';
+import type { ColumnMeta, Engine as EngineKind, Row } from '@dataassistant/shared';
 
 /**
  * Engine abstraction. The pipeline is engine-agnostic: it retrieves schema

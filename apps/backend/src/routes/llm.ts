@@ -1,10 +1,10 @@
-import { getOrgLlm, upsertOrgLlm } from '@ttsr/db';
-import { LangChainProvider } from '@ttsr/llm';
+import { getOrgLlm, upsertOrgLlm } from '@dataassistant/db';
+import { LangChainProvider } from '@dataassistant/llm';
 import {
   LlmConfigSchema,
   LlmTestResultSchema,
   UpdateLlmConfigRequestSchema,
-} from '@ttsr/shared';
+} from '@dataassistant/shared';
 import { Router } from 'express';
 import { config } from '../config.js';
 import { activeOrgId, requireAdmin } from '../middleware/auth.js';

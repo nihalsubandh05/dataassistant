@@ -1,4 +1,4 @@
-import { createAppPool, getDataSource, type DataSourceRow, type Pool } from '@ttsr/db';
+import { createAppPool, getDataSource, type DataSourceRow, type Pool } from '@dataassistant/db';
 import { config } from '../config.js';
 
 /**

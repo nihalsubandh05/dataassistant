@@ -12,7 +12,7 @@ import {
   type AccessScope,
   type DataSourceRow,
   type MetricRow,
-} from '@ttsr/db';
+} from '@dataassistant/db';
 import {
   CreateSourceRequestSchema,
   ListSourcesResponseSchema,
@@ -22,7 +22,7 @@ import {
   SchemaDetailResponseSchema,
   UpdateSourceRequestSchema,
   UpsertMetricRequestSchema,
-} from '@ttsr/shared';
+} from '@dataassistant/shared';
 import express, { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';

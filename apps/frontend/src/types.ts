@@ -1,4 +1,4 @@
-import type { ChartSpec, ColumnMeta, PipelineStage, QueryResult, Row } from '@ttsr/shared';
+import type { ChartSpec, ColumnMeta, PipelineStage, QueryResult, Row } from '@dataassistant/shared';
 
 export type StageState = 'pending' | 'active' | 'done' | 'error';
 

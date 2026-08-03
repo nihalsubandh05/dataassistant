@@ -1,5 +1,5 @@
-import { getOrgLlm, listDataSources, listMetrics, searchDocumentChunks, searchOrgChunks, type DataSourceRow, type MetricRow } from '@ttsr/db';
-import { sumUsage, type TokenUsage } from '@ttsr/llm';
+import { getOrgLlm, listDataSources, listMetrics, searchDocumentChunks, searchOrgChunks, type DataSourceRow, type MetricRow } from '@dataassistant/db';
+import { sumUsage, type TokenUsage } from '@dataassistant/llm';
 import {
   QueryResultSchema,
   type ColumnMeta,
@@ -7,7 +7,7 @@ import {
   type QueryResult,
   type Row,
   type Timings,
-} from '@ttsr/shared';
+} from '@dataassistant/shared';
 import { config } from '../config.js';
 import { getEngine, type Engine } from '../engines/index.js';
 import { logger } from '../logger.js';

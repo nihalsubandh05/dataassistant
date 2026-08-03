@@ -4,8 +4,8 @@ import {
   listEvalCases,
   setEvalResult,
   type EvalCase as DbEvalCase,
-} from '@ttsr/db';
-import { CreateEvalRequestSchema, EvalsResponseSchema, type EvalCase } from '@ttsr/shared';
+} from '@dataassistant/db';
+import { CreateEvalRequestSchema, EvalsResponseSchema, type EvalCase } from '@dataassistant/shared';
 import express, { Router } from 'express';
 import { resultsMatch } from '../eval/compare.js';
 import { logger } from '../logger.js';

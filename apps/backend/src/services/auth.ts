@@ -1,4 +1,4 @@
-import { addMember, createOrganization, createUser, getUserByEmail, type UserRole } from '@ttsr/db';
+import { addMember, createOrganization, createUser, getUserByEmail, type UserRole } from '@dataassistant/db';
 import bcrypt from 'bcryptjs';
 import jwt, { type SignOptions } from 'jsonwebtoken';
 import { config } from '../config.js';

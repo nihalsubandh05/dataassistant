@@ -7,8 +7,8 @@ import {
   type Pool,
   type RetrievedChunk,
   type TableSchema,
-} from '@ttsr/db';
-import type { ChatMessage } from '@ttsr/llm';
+} from '@dataassistant/db';
+import type { ChatMessage } from '@dataassistant/llm';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { inferColumns } from '../pipeline/chart.js';

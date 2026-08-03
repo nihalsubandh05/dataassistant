@@ -11,7 +11,7 @@ import type {
   UsageStats,
   User,
   UserRole,
-} from '@ttsr/shared';
+} from '@dataassistant/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, Card, Field, Input } from '../ui/index.js';
 import type { UploadPreviewResult } from '../api.js';

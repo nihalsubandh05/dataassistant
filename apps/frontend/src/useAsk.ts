@@ -1,4 +1,4 @@
-import type { ConversationMessage, QueryResult, StreamEvent } from '@ttsr/shared';
+import type { ConversationMessage, QueryResult, StreamEvent } from '@dataassistant/shared';
 import { useCallback, useRef, useState } from 'react';
 import { askStream } from './api.js';
 import type { Turn } from './types.js';

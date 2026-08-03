@@ -1,6 +1,6 @@
-import type { ColumnInfo, DataSourceRow, ForeignKeyInfo, RetrievedChunk } from '@ttsr/db';
-import type { ChatMessage } from '@ttsr/llm';
-import type { ColumnMeta, Row } from '@ttsr/shared';
+import type { ColumnInfo, DataSourceRow, ForeignKeyInfo, RetrievedChunk } from '@dataassistant/db';
+import type { ChatMessage } from '@dataassistant/llm';
+import type { ColumnMeta, Row } from '@dataassistant/shared';
 import { DatabaseSync } from 'node:sqlite';
 import {
   buildCorrectionMessages,

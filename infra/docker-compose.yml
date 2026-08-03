@@ -8,12 +8,12 @@
 #  `docker compose up` runs infra/seed/app at first init (creates the pgvector
 #  extension). Data sources are added by an admin through the UI.
 # ============================================================================
-name: text-to-sql-rag
+name: data-assistant
 
 services:
   cache:
     image: redis:7-alpine
-    container_name: ttsr_cache
+    container_name: dataassistant_cache
     restart: unless-stopped
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     ports:
@@ -26,7 +26,7 @@ services:
 
   appdb:
     image: pgvector/pgvector:pg16
-    container_name: ttsr_appdb
+    container_name: dataassistant_appdb
     restart: unless-stopped
     environment:
       POSTGRES_USER: raguser

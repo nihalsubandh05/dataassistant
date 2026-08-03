@@ -1,5 +1,5 @@
-import { auditStats, listAudit, type AuditEntry } from '@ttsr/db';
-import { AuditResponseSchema, UsageStatsSchema } from '@ttsr/shared';
+import { auditStats, listAudit, type AuditEntry } from '@dataassistant/db';
+import { AuditResponseSchema, UsageStatsSchema } from '@dataassistant/shared';
 import { Router } from 'express';
 import { activeOrgId, requireAdmin } from '../middleware/auth.js';
 import { appPool } from '../services/sources.js';

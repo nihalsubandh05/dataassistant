@@ -1,4 +1,4 @@
-import type { ConversationSummary, User } from '@ttsr/shared';
+import type { ConversationSummary, User } from '@dataassistant/shared';
 
 interface Props {
   conversations: ConversationSummary[];

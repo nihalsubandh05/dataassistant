@@ -1,4 +1,4 @@
-import type { ChartSpec, ColumnMeta, Row } from '@ttsr/shared';
+import type { ChartSpec, ColumnMeta, Row } from '@dataassistant/shared';
 import type { ReactElement } from 'react';
 import {
   Area,

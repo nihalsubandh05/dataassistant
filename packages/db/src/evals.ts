@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import type { Row } from '@ttsr/shared';
+import type { Row } from '@dataassistant/shared';
 
 export type EvalStatus = 'pending' | 'pass' | 'fail' | 'error';
 

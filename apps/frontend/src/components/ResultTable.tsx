@@ -1,4 +1,4 @@
-import type { ColumnMeta, Row } from '@ttsr/shared';
+import type { ColumnMeta, Row } from '@dataassistant/shared';
 import { formatValue } from '../format.js';
 
 const MAX_ROWS = 200;

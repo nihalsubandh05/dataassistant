@@ -1,5 +1,5 @@
 // Standalone end-to-end check of the SQLite connector + the plugin registry.
-import type { DataSourceRow } from '@ttsr/db';
+import type { DataSourceRow } from '@dataassistant/db';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

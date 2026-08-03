@@ -1,5 +1,5 @@
 # Backend image. Build from the REPO ROOT (needs the workspace packages):
-#   docker build -f apps/backend/Dockerfile -t ttsr-backend .
+#   docker build -f apps/backend/Dockerfile -t dataassistant-backend .
 #
 # Runs the Express pipeline via tsx. Reads all config from the environment
 # (Cloud Run injects PORT; the app listens on it). No .env is baked in.

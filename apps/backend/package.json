@@ -1,5 +1,5 @@
 {
-  "name": "@ttsr/backend",
+  "name": "@dataassistant/backend",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,9 +12,9 @@
   },
   "dependencies": {
     "@langchain/core": "^0.3.18",
-    "@ttsr/db": "*",
-    "@ttsr/llm": "*",
-    "@ttsr/shared": "*",
+    "@dataassistant/db": "*",
+    "@dataassistant/llm": "*",
+    "@dataassistant/shared": "*",
     "bcryptjs": "^2.4.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",

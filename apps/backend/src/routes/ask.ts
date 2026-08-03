@@ -1,5 +1,5 @@
-import { appendAudit, appendMessage, createConversation, getConversation, getUserAttributes } from '@ttsr/db';
-import { AskRequestSchema, type StreamEvent } from '@ttsr/shared';
+import { appendAudit, appendMessage, createConversation, getConversation, getUserAttributes } from '@dataassistant/db';
+import { AskRequestSchema, type StreamEvent } from '@dataassistant/shared';
 import { Router } from 'express';
 import { logger } from '../logger.js';
 import { activeOrgId } from '../middleware/auth.js';
@@ -17,7 +17,7 @@ function titleFrom(question: string): string {
 
 /**
  * POST /api/ask — submit a question, stream the pipeline as Server-Sent Events.
- * Each SSE `data:` line is a JSON StreamEvent (see @ttsr/shared). The stream
+ * Each SSE `data:` line is a JSON StreamEvent (see @dataassistant/shared). The stream
  * ends after the terminal `result` (success) or `error` event.
  */
 askRouter.post('/ask', async (req, res) => {

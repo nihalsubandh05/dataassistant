@@ -1,4 +1,4 @@
-import type { TokenUsage } from '@ttsr/llm';
+import type { TokenUsage } from '@dataassistant/llm';
 import { buildTableDescriptionMessages } from '../pipeline/prompts.js';
 import { llm } from '../services/llm.js';
 

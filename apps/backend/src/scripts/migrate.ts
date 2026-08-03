@@ -1,4 +1,4 @@
-import { runMigrations } from '@ttsr/db';
+import { runMigrations } from '@dataassistant/db';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { seedAdminIfNeeded } from '../services/auth.js';

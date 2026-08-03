@@ -1,4 +1,4 @@
-import type { DataSourceRow } from '@ttsr/db';
+import type { DataSourceRow } from '@dataassistant/db';
 import './builtin.js'; // side-effect: register the built-in connector catalog
 import { getConnectorPlugin } from './plugin.js';
 import type { Engine } from './types.js';
