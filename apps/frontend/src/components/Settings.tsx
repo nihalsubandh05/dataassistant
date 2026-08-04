@@ -8,6 +8,7 @@ import type {
   Metric,
   SchemaDetailResponse,
   SsoConfig,
+  UsageResponse,
   UsageStats,
   User,
   UserRole,
@@ -27,6 +28,7 @@ import {
   getLlmConfig,
   getSourceSchema,
   getSsoConfig,
+  getUsage,
   inviteMember,
   listAudit,
   listConnectors,
@@ -40,6 +42,7 @@ import {
   saveLlmConfig,
   saveMetric,
   saveSsoConfig,
+  setOrgLimits,
   testLlm,
   testSource,
   updateSource,
@@ -54,7 +57,7 @@ interface Props {
   onSourcesChanged: () => void;
 }
 
-type Tab = 'sources' | 'members' | 'audit' | 'accuracy' | 'sso' | 'model';
+type Tab = 'sources' | 'members' | 'audit' | 'accuracy' | 'sso' | 'model' | 'usage';
 
 export function Settings({ user, onClose, onSourcesChanged }: Props) {
   const [tab, setTab] = useState<Tab>('sources');
@@ -64,6 +67,7 @@ export function Settings({ user, onClose, onSourcesChanged }: Props) {
     { id: 'model', label: 'Model' },
     { id: 'sso', label: 'Single sign-on' },
     { id: 'accuracy', label: 'Accuracy' },
+    { id: 'usage', label: 'Usage & limits' },
     { id: 'audit', label: 'Audit log' },
   ];
 
@@ -96,6 +100,7 @@ export function Settings({ user, onClose, onSourcesChanged }: Props) {
           {tab === 'model' && <LlmPanel />}
           {tab === 'sso' && <SsoPanel />}
           {tab === 'accuracy' && <AccuracyPanel />}
+          {tab === 'usage' && <UsagePanel user={user} />}
           {tab === 'audit' && <AuditPanel />}
         </div>
       </div>
@@ -1553,6 +1558,136 @@ function EditSourceForm({
         </button>
       </div>
     </form>
+  );
+}
+
+// -------------------------------------------------------------------- usage
+
+/** Today's ask usage vs. the org's daily caps; owners can adjust the limits. */
+function UsagePanel({ user }: { user: User | null }) {
+  const [data, setData] = useState<UsageResponse | null>(null);
+  const [error, setError] = useState('');
+  const isOwner = user?.role === 'owner';
+
+  useEffect(() => {
+    getUsage()
+      .then(setData)
+      .catch((e) => setError((e as Error).message));
+  }, []);
+
+  if (error) return <div className="settings-error">{error}</div>;
+  if (!data) return <div className="settings-section"><p className="muted">Loading usage…</p></div>;
+
+  return (
+    <div className="settings-section">
+      <h3>Today’s usage</h3>
+      <p className="field__help">
+        Per-workspace daily caps on questions and estimated cost — a backstop that resets at
+        midnight UTC. They protect against runaway spend on the AI model.
+      </p>
+      <div className="usage-meters">
+        <UsageMeter
+          label="Questions"
+          used={data.usage.questions}
+          limit={data.limits.dailyQuestions}
+          format={(n) => String(Math.round(n))}
+        />
+        <UsageMeter
+          label="Estimated cost"
+          used={data.usage.costUsd}
+          limit={data.limits.dailyCostUsd}
+          format={(n) => `$${n.toFixed(2)}`}
+        />
+      </div>
+
+      {isOwner ? (
+        <UsageLimitsEditor data={data} onSaved={setData} />
+      ) : (
+        <p className="muted" style={{ marginTop: 16 }}>
+          Only an owner can change the workspace limits.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function UsageMeter({
+  label,
+  used,
+  limit,
+  format,
+}: {
+  label: string;
+  used: number;
+  limit: number;
+  format: (n: number) => string;
+}) {
+  const unlimited = limit <= 0;
+  const pct = unlimited ? 0 : Math.min(100, Math.round((used / limit) * 100));
+  const tone = pct >= 100 ? 'is-full' : pct >= 80 ? 'is-warn' : '';
+  return (
+    <div className="usage-meter">
+      <div className="usage-meter__top">
+        <span>{label}</span>
+        <span className="usage-meter__value">
+          {format(used)}
+          {unlimited ? <span className="muted"> / unlimited</span> : <span className="muted"> / {format(limit)}</span>}
+        </span>
+      </div>
+      {!unlimited && (
+        <div className="usage-meter__bar">
+          <div className={`usage-meter__fill ${tone}`} style={{ width: `${pct}%` }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function UsageLimitsEditor({ data, onSaved }: { data: UsageResponse; onSaved: (u: UsageResponse) => void }) {
+  const [questions, setQuestions] = useState(String(data.limits.dailyQuestions));
+  const [cost, setCost] = useState(String(data.limits.dailyCostUsd));
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
+
+  const save = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const next = await setOrgLimits({
+        dailyQuestions: Math.max(0, Math.round(Number(questions) || 0)),
+        dailyCostUsd: Math.max(0, Number(cost) || 0),
+      });
+      onSaved(next);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="usage-limits">
+      <h4>Daily limits</h4>
+      <p className="field__help">Set to <code>0</code> for unlimited.</p>
+      <div className="usage-limits__row">
+        <label>
+          Questions / day
+          <Input type="number" min={0} value={questions} onChange={(e) => setQuestions(e.target.value)} />
+        </label>
+        <label>
+          Cost budget / day (USD)
+          <Input type="number" min={0} step={0.5} value={cost} onChange={(e) => setCost(e.target.value)} />
+        </label>
+      </div>
+      <div className="usage-limits__actions">
+        <Button onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save limits'}</Button>
+        {saved && <span className="attr-saved">✓ Saved</span>}
+        {error && <span className="settings-error">{error}</span>}
+      </div>
+    </div>
   );
 }
 

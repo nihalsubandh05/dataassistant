@@ -162,6 +162,22 @@ export const UpdateMemberRoleRequestSchema = z.object({
 });
 export type UpdateMemberRoleRequest = z.infer<typeof UpdateMemberRoleRequestSchema>;
 
+/** Today's ask usage vs. the org's effective daily limits (0 = unlimited). */
+export const UsageResponseSchema = z.object({
+  ok: z.boolean(),
+  message: z.string().optional(),
+  usage: z.object({ questions: z.number(), costUsd: z.number() }),
+  limits: z.object({ dailyQuestions: z.number(), dailyCostUsd: z.number() }),
+});
+export type UsageResponse = z.infer<typeof UsageResponseSchema>;
+
+/** Owner-set per-org daily limit overrides (null clears → use instance default). */
+export const SetOrgLimitsRequestSchema = z.object({
+  dailyQuestions: z.number().int().min(0).nullable().optional(),
+  dailyCostUsd: z.number().min(0).nullable().optional(),
+});
+export type SetOrgLimitsRequest = z.infer<typeof SetOrgLimitsRequestSchema>;
+
 /** Direct member creation (legacy admin path; invitations are preferred). */
 export const CreateUserRequestSchema = z.object({
   email: z.string().email(),

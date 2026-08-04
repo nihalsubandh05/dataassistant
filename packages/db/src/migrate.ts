@@ -380,6 +380,15 @@ export async function runMigrations(
       id: '024_email_verified',
       sql: `ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT true;`,
     },
+    {
+      // Per-org daily caps on the expensive (LLM) ask path — a cost backstop above
+      // the per-IP rate limit. NULL = use the instance default from config; a value
+      // overrides it for this org (0 = unlimited).
+      id: '025_org_usage_limits',
+      sql: `
+        ALTER TABLE organizations ADD COLUMN IF NOT EXISTS daily_question_limit  INTEGER;
+        ALTER TABLE organizations ADD COLUMN IF NOT EXISTS daily_cost_limit_usd  DOUBLE PRECISION;`,
+    },
   ];
 
   const client = await pool.connect();

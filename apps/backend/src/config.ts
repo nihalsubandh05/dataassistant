@@ -82,6 +82,18 @@ const EnvSchema = z.object({
   ROUTING_VALUE_SAMPLING: boolish(true),
   CACHE_ENABLED: boolish(true),
   CACHE_TTL_SECONDS: intWithDefault(3600),
+  // Per-org daily caps on the ask (LLM) path — a cost backstop above the per-IP
+  // rate limit. 0 = unlimited. Per-org overrides live in the DB.
+  ASK_DAILY_QUESTIONS_PER_ORG: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined ? 500 : Number.parseInt(v, 10)))
+    .pipe(z.number().int().min(0)),
+  ASK_DAILY_COST_USD_PER_ORG: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined ? 10 : Number.parseFloat(v)))
+    .pipe(z.number().min(0)),
   // Redis backs the query cache, rate limiter, and LLM response cache.
   REDIS_URL: z.string().optional(),
   RATE_LIMIT_WINDOW_MS: intWithDefault(60000),
@@ -163,6 +175,10 @@ function loadConfig() {
       valueSampling: env.ROUTING_VALUE_SAMPLING,
       cacheEnabled: env.CACHE_ENABLED,
       cacheTtlSeconds: env.CACHE_TTL_SECONDS,
+    },
+    quota: {
+      dailyQuestionsPerOrg: env.ASK_DAILY_QUESTIONS_PER_ORG,
+      dailyCostUsdPerOrg: env.ASK_DAILY_COST_USD_PER_ORG,
     },
     server: {
       port: env.PORT,
