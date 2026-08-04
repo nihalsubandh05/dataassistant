@@ -7,7 +7,10 @@ import type {
   EvalRunResponse,
   ConversationDetail,
   ConversationSummary,
+  CreateScheduleRequest,
   CreateSourceRequest,
+  Schedule,
+  UpdateScheduleRequest,
   DataSource,
   AddTileRequest,
   CreateDashboardRequest,
@@ -317,6 +320,20 @@ export async function pinTile(dashboardId: number, input: PinTileRequest): Promi
 export async function updateTile(dashboardId: number, tileId: number, input: UpdateTileRequest): Promise<Tile> {
   return (await req<{ tile: Tile }>(`/api/dashboards/${dashboardId}/tiles/${tileId}`, 'PATCH', input)).tile;
 }
+// ------------------------------------------------------------------- schedules
+export async function listSchedules(): Promise<Schedule[]> {
+  return (await req<{ schedules: Schedule[] }>('/api/schedules', 'GET')).schedules;
+}
+export function createSchedule(input: CreateScheduleRequest): Promise<Schedule> {
+  return req('/api/schedules', 'POST', input);
+}
+export function updateSchedule(id: string, input: UpdateScheduleRequest): Promise<Schedule> {
+  return req(`/api/schedules/${encodeURIComponent(id)}`, 'PATCH', input);
+}
+export async function deleteScheduleById(id: string): Promise<void> {
+  await req(`/api/schedules/${encodeURIComponent(id)}`, 'DELETE');
+}
+
 export async function deleteTile(dashboardId: number, tileId: number): Promise<void> {
   await req(`/api/dashboards/${dashboardId}/tiles/${tileId}`, 'DELETE');
 }
