@@ -24,6 +24,7 @@ import { evalsRouter } from "./routes/evals.js";
 import { llmRouter } from "./routes/llm.js";
 import { exportRouter } from "./routes/export.js";
 import { healthRouter } from "./routes/health.js";
+import { schedulesRouter } from "./routes/schedules.js";
 import { sourcesRouter } from "./routes/sources.js";
 import { usageRouter } from "./routes/usage.js";
 import { redis, redisShutdown } from "./services/redis.js";
@@ -159,6 +160,7 @@ app.use("/api/evals", requireAuth);
 app.use("/api/dashboards", requireAuth);
 app.use("/api/llm", requireAuth);
 app.use("/api/usage", requireAuth);
+app.use("/api/schedules", requireAuth); // NB: /api/internal/schedules/run is secret-guarded, not session-guarded
 app.use("/api", conversationsRouter);
 app.use("/api", dashboardsRouter);
 app.use("/api", llmRouter);
@@ -168,6 +170,7 @@ app.use("/api", exportRouter);
 app.use("/api", sourcesRouter);
 app.use("/api", connectorsRouter);
 app.use("/api", usageRouter);
+app.use("/api", schedulesRouter);
 app.use("/api", askRouter);
 
 // Centralised error handler (four args => Express treats it as error middleware).

@@ -1,16 +1,20 @@
-import type { DashboardDetail, DashboardSummary, Row, Tile, TileData, TileMessage, TileWidth, User } from '@dataassistant/shared';
+import type { DashboardDetail, DashboardSummary, Row, Schedule, Tile, TileData, TileMessage, TileWidth, User } from '@dataassistant/shared';
 import { useEffect, useRef, useState } from 'react';
 import {
   addTile,
   createDashboard,
+  createSchedule,
   deleteDashboard,
+  deleteScheduleById,
   deleteTile,
   getDashboard,
   getTileMessages,
   listDashboards,
+  listSchedules,
   runTile,
   tileChat,
   updateDashboard,
+  updateSchedule,
   updateTile,
 } from '../api.js';
 import { ResultTable } from './ResultTable.js';
@@ -146,6 +150,7 @@ function DashboardDetailView({
   const [tiles, setTiles] = useState<Tile[]>([]);
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
+  const [scheduling, setScheduling] = useState(false);
   const [question, setQuestion] = useState('');
   const [busy, setBusy] = useState(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -249,10 +254,17 @@ function DashboardDetailView({
             {!adding && (
               <button type="button" className="btn-primary" onClick={() => setAdding(true)}>＋ Add tile</button>
             )}
+            <button type="button" className="btn-ghost" onClick={() => setScheduling((s) => !s)}>
+              {scheduling ? 'Close schedule' : '⧖ Schedule'}
+            </button>
             <button type="button" className="btn-ghost btn-ghost--danger" onClick={removeDashboard}>Delete</button>
           </div>
         )}
       </div>
+
+      {scheduling && canEdit && (
+        <SchedulePanel dashboardId={id} defaultEmail={user?.email ?? ''} />
+      )}
 
       {adding && (
         <div className="dash__create">
@@ -544,6 +556,135 @@ function TileChat({
           Send
         </button>
       </div>
+    </div>
+  );
+}
+
+// -------------------------------------------------------------------- schedule
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function cadenceText(s: Schedule): string {
+  const t = `${String(s.hour).padStart(2, '0')}:${String(s.minute).padStart(2, '0')}`;
+  if (s.frequency === 'daily') return `Daily at ${t}`;
+  if (s.frequency === 'weekdays') return `Weekdays at ${t}`;
+  return `Weekly on ${WEEKDAYS[s.weekday ?? 1]} at ${t}`;
+}
+
+/** Schedule this dashboard as a recurring email digest, and manage existing ones. */
+function SchedulePanel({ dashboardId, defaultEmail }: { dashboardId: number; defaultEmail: string }) {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const [schedules, setSchedules] = useState<Schedule[]>([]);
+  const [frequency, setFrequency] = useState<Schedule['frequency']>('daily');
+  const [weekday, setWeekday] = useState(1);
+  const [time, setTime] = useState('08:00');
+  const [recipients, setRecipients] = useState(defaultEmail);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const mine = schedules.filter((s) => s.dashboardId === String(dashboardId));
+
+  const refresh = () => {
+    listSchedules()
+      .then(setSchedules)
+      .catch((e) => setError((e as Error).message));
+  };
+  useEffect(refresh, []);
+
+  const create = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const [h, m] = time.split(':').map((n) => parseInt(n, 10));
+      await createSchedule({
+        dashboardId: String(dashboardId),
+        frequency,
+        hour: h ?? 8,
+        minute: m ?? 0,
+        weekday: frequency === 'weekly' ? weekday : null,
+        timezone: tz,
+        recipients: recipients.split(',').map((r) => r.trim()).filter(Boolean),
+      });
+      refresh();
+    } catch (e2) {
+      setError((e2 as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggle = async (s: Schedule) => {
+    await updateSchedule(s.id, { enabled: !s.enabled }).catch((e) => setError((e as Error).message));
+    refresh();
+  };
+  const remove = async (s: Schedule) => {
+    if (!confirm('Delete this schedule?')) return;
+    await deleteScheduleById(s.id).catch((e) => setError((e as Error).message));
+    refresh();
+  };
+
+  return (
+    <div className="schedule-panel">
+      <form className="schedule-form" onSubmit={create}>
+        <h3>Email this dashboard on a schedule</h3>
+        <div className="schedule-form__row">
+          <label>
+            How often
+            <select value={frequency} onChange={(e) => setFrequency(e.target.value as Schedule['frequency'])}>
+              <option value="daily">Every day</option>
+              <option value="weekdays">Weekdays</option>
+              <option value="weekly">Weekly</option>
+            </select>
+          </label>
+          {frequency === 'weekly' && (
+            <label>
+              On
+              <select value={weekday} onChange={(e) => setWeekday(Number(e.target.value))}>
+                {WEEKDAYS.map((d, i) => (
+                  <option key={d} value={i}>{d}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label>
+            At
+            <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+          </label>
+        </div>
+        <label>
+          Send to <span className="field__optional">— comma-separated emails</span>
+          <input value={recipients} onChange={(e) => setRecipients(e.target.value)} placeholder="you@company.com, team@company.com" />
+        </label>
+        <p className="field__help">Times are in your timezone ({tz}). Delivery uses the workspace email provider.</p>
+        <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Schedule it'}</button>
+        {error && <div className="settings-error">{error}</div>}
+      </form>
+
+      {mine.length > 0 && (
+        <ul className="schedule-list">
+          {mine.map((s) => (
+            <li key={s.id} className={`schedule-list__item ${s.enabled ? '' : 'is-off'}`}>
+              <div>
+                <div className="schedule-list__cadence">{cadenceText(s)} · {s.timezone}</div>
+                <div className="muted">
+                  {s.recipients.join(', ') || s.ownerEmail || '—'}
+                  {s.nextRunAt ? ` · next ${new Date(s.nextRunAt).toLocaleString()}` : ''}
+                  {s.lastStatus && s.lastStatus !== 'ok' ? ` · last: ${s.lastStatus}` : ''}
+                </div>
+              </div>
+              <div className="schedule-list__actions">
+                <button type="button" className="btn-ghost btn-ghost--sm" onClick={() => toggle(s)}>
+                  {s.enabled ? 'Pause' : 'Resume'}
+                </button>
+                <button type="button" className="btn-ghost btn-ghost--sm btn-ghost--danger" onClick={() => remove(s)}>
+                  Delete
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

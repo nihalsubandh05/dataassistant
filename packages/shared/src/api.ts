@@ -195,6 +195,57 @@ export const SetOrgLimitsRequestSchema = z.object({
 });
 export type SetOrgLimitsRequest = z.infer<typeof SetOrgLimitsRequestSchema>;
 
+// ---------------------------------------------------------------------------
+//  Scheduled reports — deliver a dashboard as an email digest on a cadence.
+// ---------------------------------------------------------------------------
+
+export const ScheduleFrequencySchema = z.enum(['daily', 'weekdays', 'weekly']);
+export type ScheduleFrequency = z.infer<typeof ScheduleFrequencySchema>;
+
+export const ScheduleSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  dashboardId: z.string(),
+  frequency: ScheduleFrequencySchema,
+  hour: z.number(),
+  minute: z.number(),
+  weekday: z.number().nullable(),
+  timezone: z.string(),
+  recipients: z.array(z.string()),
+  enabled: z.boolean(),
+  ownerEmail: z.string().nullable(),
+  lastRunAt: z.string().nullable(),
+  lastStatus: z.string().nullable(),
+  nextRunAt: z.string().nullable(),
+});
+export type Schedule = z.infer<typeof ScheduleSchema>;
+export const SchedulesResponseSchema = z.object({ schedules: z.array(ScheduleSchema) });
+export type SchedulesResponse = z.infer<typeof SchedulesResponseSchema>;
+
+export const CreateScheduleRequestSchema = z.object({
+  dashboardId: z.string().trim().min(1),
+  name: z.string().trim().min(1).max(120).optional(),
+  frequency: ScheduleFrequencySchema.default('daily'),
+  hour: z.number().int().min(0).max(23).default(8),
+  minute: z.number().int().min(0).max(59).default(0),
+  weekday: z.number().int().min(0).max(6).nullable().optional(),
+  timezone: z.string().trim().min(1).default('UTC'),
+  recipients: z.array(z.string().trim().email()).default([]),
+});
+export type CreateScheduleRequest = z.infer<typeof CreateScheduleRequestSchema>;
+
+export const UpdateScheduleRequestSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  frequency: ScheduleFrequencySchema.optional(),
+  hour: z.number().int().min(0).max(23).optional(),
+  minute: z.number().int().min(0).max(59).optional(),
+  weekday: z.number().int().min(0).max(6).nullable().optional(),
+  timezone: z.string().trim().min(1).optional(),
+  recipients: z.array(z.string().trim().email()).optional(),
+  enabled: z.boolean().optional(),
+});
+export type UpdateScheduleRequest = z.infer<typeof UpdateScheduleRequestSchema>;
+
 /** Direct member creation (legacy admin path; invitations are preferred). */
 export const CreateUserRequestSchema = z.object({
   email: z.string().trim().email(),

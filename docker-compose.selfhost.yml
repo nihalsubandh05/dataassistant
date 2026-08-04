@@ -69,6 +69,7 @@ services:
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
+      SCHEDULER_SECRET: ${SCHEDULER_SECRET:-} # set to enable scheduled reports
       UPLOAD_DIR: /app/data/uploads
     volumes:
       - uploads_data:/app/data/uploads
@@ -87,6 +88,22 @@ services:
       - backend
     ports:
       - '${APP_PORT:-8080}:8080'
+
+  # Cron for scheduled reports: pokes the backend's runner every 5 minutes. This
+  # is the self-host equivalent of Cloud Scheduler — an external, decoupled trigger
+  # (no timers inside the app). It's a no-op unless SCHEDULER_SECRET is set (the
+  # endpoint stays disabled), and `sleep` uses no CPU between fires.
+  scheduler:
+    image: curlimages/curl:8.11.1
+    restart: unless-stopped
+    environment:
+      SCHEDULER_SECRET: ${SCHEDULER_SECRET:-}
+    entrypoint:
+      - sh
+      - -c
+      - 'while true; do sleep 300; curl -fsS -X POST -H "Authorization: Bearer $$SCHEDULER_SECRET" http://backend:8080/api/internal/schedules/run >/dev/null 2>&1 || true; done'
+    depends_on:
+      - backend
 
 volumes:
   appdb_data:
