@@ -5,6 +5,14 @@ server {
   root /usr/share/nginx/html;
   index index.html;
 
+  # Security headers for the app shell. (CSP is intentionally omitted for now —
+  # the SPA uses inline styles + Vega, so a policy needs testing before it ships;
+  # add `Content-Security-Policy` here once tuned.)
+  add_header X-Content-Type-Options "nosniff" always;
+  add_header X-Frame-Options "SAMEORIGIN" always;
+  add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+  add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
   # File uploads (CSV/Excel) are sent to /api/sources/upload; allow up to the
   # backend's 30MB limit (nginx defaults to 1MB, which would 413 real files).
   client_max_body_size 32m;
