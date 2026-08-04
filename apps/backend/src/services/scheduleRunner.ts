@@ -10,7 +10,7 @@ import {
 import type { ColumnMeta, Row } from '@dataassistant/shared';
 import { logger } from '../logger.js';
 import { runSavedQuery, SavedQueryError } from '../pipeline/runSaved.js';
-import { computeNextRun, type Cadence } from './schedule.js';
+import { computeNextRun, withTimeout, type Cadence } from './schedule.js';
 import { email } from './email.js';
 import { appPool } from './sources.js';
 
@@ -104,31 +104,64 @@ async function renderOne(s: DueSchedule): Promise<void> {
   for (const to of recipients) await email.sendReport(to, { subject, html });
 }
 
+// Guards against a second trigger starting while a run is still in flight.
+let running = false;
+
+export interface RunResult {
+  total: number;
+  ran: number;
+  failed: number;
+  deferred: number;
+  skipped?: boolean;
+}
+
 /**
- * Deliver every schedule that's due. System job — runs across all orgs, invoked by
- * the internal trigger endpoint (Cloud Scheduler) or an in-process interval.
+ * Deliver due schedules (across all orgs). Invoked by the internal trigger
+ * endpoint. Deliberately BOUNDED so the call always returns in well under a
+ * minute: it stops STARTING new schedules after `budgetMs`, and caps each single
+ * schedule at `perScheduleMs`. Anything not reached stays due (next_run_at
+ * unchanged) and is picked up on the next trigger. A re-entrant call while one is
+ * already running is skipped — no overlap.
  */
-export async function runDueSchedules(now: Date = new Date()): Promise<{ total: number; ran: number; failed: number }> {
-  const due = await listDueSchedules(appPool, now);
-  let ran = 0;
-  let failed = 0;
-  for (const s of due) {
-    let status = 'ok';
-    try {
-      await renderOne(s);
-      ran++;
-    } catch (err) {
-      failed++;
-      status = `error: ${err instanceof Error ? err.message : 'unknown'}`.slice(0, 200);
-      logger.warn({ err, scheduleId: s.id }, 'schedule run failed');
-    }
-    // Advance to the next fire time regardless of outcome (no backfill of missed runs).
-    await markScheduleRun(appPool, s.id, {
-      status,
-      ranAt: new Date(),
-      nextRunAt: computeNextRun(cadenceOf(s)),
-    }).catch((err) => logger.warn({ err, scheduleId: s.id }, 'failed to advance schedule'));
+export async function runDueSchedules(
+  now: Date = new Date(),
+  opts: { budgetMs?: number; perScheduleMs?: number } = {},
+): Promise<RunResult> {
+  if (running) {
+    logger.info('schedule run already in progress — skipping this trigger');
+    return { total: 0, ran: 0, failed: 0, deferred: 0, skipped: true };
   }
-  if (due.length) logger.info({ total: due.length, ran, failed }, 'ran due schedules');
-  return { total: due.length, ran, failed };
+  running = true;
+  const startNoLaterThan = Date.now() + (opts.budgetMs ?? 45_000);
+  const perScheduleMs = opts.perScheduleMs ?? 12_000;
+  try {
+    const due = await listDueSchedules(appPool, now);
+    let ran = 0;
+    let failed = 0;
+    let processed = 0;
+    for (const s of due) {
+      if (Date.now() >= startNoLaterThan) break; // out of time budget — defer the rest
+      processed++;
+      let status = 'ok';
+      try {
+        await withTimeout(renderOne(s), perScheduleMs, `schedule ${s.id}`);
+        ran++;
+      } catch (err) {
+        failed++;
+        status = `error: ${err instanceof Error ? err.message : 'unknown'}`.slice(0, 200);
+        logger.warn({ err, scheduleId: s.id }, 'schedule run failed');
+      }
+      // Advance to the next fire time regardless of outcome (no backfill of misses).
+      await markScheduleRun(appPool, s.id, {
+        status,
+        ranAt: new Date(),
+        nextRunAt: computeNextRun(cadenceOf(s)),
+      }).catch((err) => logger.warn({ err, scheduleId: s.id }, 'failed to advance schedule'));
+    }
+    const deferred = due.length - processed;
+    if (due.length) logger.info({ total: due.length, ran, failed, deferred }, 'ran due schedules');
+    return { total: due.length, ran, failed, deferred };
+  } finally {
+    running = false;
+  }
 }

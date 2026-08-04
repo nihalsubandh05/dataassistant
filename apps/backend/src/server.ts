@@ -27,7 +27,6 @@ import { healthRouter } from "./routes/health.js";
 import { schedulesRouter } from "./routes/schedules.js";
 import { sourcesRouter } from "./routes/sources.js";
 import { usageRouter } from "./routes/usage.js";
-import { runDueSchedules } from "./services/scheduleRunner.js";
 import { redis, redisShutdown } from "./services/redis.js";
 import { sources } from "./services/sources.js";
 
@@ -197,16 +196,6 @@ const server = app.listen(config.server.port, () => {
     "backend listening",
   );
 });
-
-// Self-host / always-on: tick the scheduler in-process every minute. On managed
-// Cloud Run this stays off (the CPU freezes between requests) — there, Cloud
-// Scheduler hits POST /api/internal/schedules/run instead.
-if (config.scheduler.inProcess) {
-  logger.info("in-process scheduler enabled (every 60s)");
-  setInterval(() => {
-    void runDueSchedules().catch((err) => logger.warn({ err }, "scheduled run tick failed"));
-  }, 60_000);
-}
 
 // Fail with a clear message (not an unhandled crash) if the port is taken.
 server.on("error", (err: NodeJS.ErrnoException) => {

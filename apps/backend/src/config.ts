@@ -46,11 +46,10 @@ const EnvSchema = z.object({
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().default('Data Assistant <onboarding@resend.dev>'),
 
-  // Scheduled reports. The internal run endpoint requires this bearer secret
-  // (Cloud Scheduler calls it). SCHEDULER_INPROCESS runs an in-process ticker
-  // instead — for self-host / always-on deployments.
+  // Scheduled reports. The internal run endpoint requires this bearer secret;
+  // an external cron (Cloud Scheduler on managed, a compose sidecar on self-host)
+  // calls it. Unset → the endpoint is disabled (404) and nothing is scheduled.
   SCHEDULER_SECRET: z.string().optional(),
-  SCHEDULER_INPROCESS: boolish(false),
 
   // The app's own database (metadata + pgvector). Data sources are added by admins
   // through the UI, not via env.
@@ -166,7 +165,6 @@ function loadConfig() {
     },
     scheduler: {
       secret: env.SCHEDULER_SECRET,
-      inProcess: env.SCHEDULER_INPROCESS,
     },
     db: {
       appUrl: env.APP_DATABASE_URL,

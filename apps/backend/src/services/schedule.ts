@@ -33,3 +33,17 @@ export function computeNextRun(c: Cadence, from: Date = new Date()): Date {
     return new Date(from.getTime() + 24 * 60 * 60 * 1000);
   }
 }
+
+/**
+ * Reject if `p` doesn't settle within `ms`. Used to hard-cap how long the report
+ * runner waits on any single schedule, so a trigger call always returns promptly.
+ */
+export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    p.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); },
+    );
+  });
+}
