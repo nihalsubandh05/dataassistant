@@ -46,6 +46,12 @@ const EnvSchema = z.object({
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().default('Data Assistant <onboarding@resend.dev>'),
 
+  // Scheduled reports. The internal run endpoint requires this bearer secret
+  // (Cloud Scheduler calls it). SCHEDULER_INPROCESS runs an in-process ticker
+  // instead — for self-host / always-on deployments.
+  SCHEDULER_SECRET: z.string().optional(),
+  SCHEDULER_INPROCESS: boolish(false),
+
   // The app's own database (metadata + pgvector). Data sources are added by admins
   // through the UI, not via env.
   APP_DATABASE_URL: z.string().min(1, 'APP_DATABASE_URL is required'),
@@ -157,6 +163,10 @@ function loadConfig() {
     email: {
       resendApiKey: env.RESEND_API_KEY,
       from: env.EMAIL_FROM,
+    },
+    scheduler: {
+      secret: env.SCHEDULER_SECRET,
+      inProcess: env.SCHEDULER_INPROCESS,
     },
     db: {
       appUrl: env.APP_DATABASE_URL,

@@ -26,6 +26,7 @@ const PROTECTED_AREAS = [
   'dashboards',
   'llm',
   'usage',
+  'schedules',
 ];
 
 let pass = 0;

@@ -17,6 +17,8 @@ export interface EmailProvider {
     args: { orgName: string; inviteUrl: string; inviterEmail: string },
   ): Promise<void>;
   sendVerification(to: string, args: { verifyUrl: string }): Promise<void>;
+  /** Deliver a pre-rendered report/digest (scheduled dashboard email). */
+  sendReport(to: string, args: { subject: string; html: string }): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
@@ -41,6 +43,10 @@ class ConsoleEmailProvider implements EmailProvider {
       `[email:not-configured] Verify link for ${to} — no email provider is set. ` +
         `Open this link to verify: ${verifyUrl}`,
     );
+  }
+
+  async sendReport(to: string, { subject }: { subject: string; html: string }): Promise<void> {
+    logger.warn({ to, subject }, `[email:not-configured] Report "${subject}" for ${to} not sent (no email provider).`);
   }
 }
 
@@ -98,6 +104,10 @@ class ResendEmailProvider implements EmailProvider {
         verifyUrl,
       ),
     );
+  }
+
+  async sendReport(to: string, { subject, html }: { subject: string; html: string }): Promise<void> {
+    await this.deliver(to, subject, html);
   }
 }
 
