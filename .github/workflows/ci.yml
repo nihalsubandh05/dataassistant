@@ -39,6 +39,7 @@ jobs:
           npx tsx apps/backend/src/engines/mongo-validate.test.mts
           npx tsx apps/backend/src/routes/tenancy-guards.test.mts
           npx tsx apps/backend/src/security-config.test.mts
+          npx tsx packages/shared/src/api.test.mts
 
       - name: Build frontend
         run: npm run build --workspace apps/frontend

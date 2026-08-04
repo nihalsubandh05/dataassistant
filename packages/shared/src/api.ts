@@ -15,6 +15,23 @@ import {
 export const UserRoleSchema = z.enum(['owner', 'admin', 'member']);
 export type UserRole = z.infer<typeof UserRoleSchema>;
 
+// Input normalization: trim whitespace at the validation boundary so a stray
+// leading/trailing space (a common copy-paste artifact) can never reach a host,
+// email, name, etc. Secrets are passed to external systems verbatim — a space
+// could be significant in an external credential — so those keys are NOT trimmed.
+const SECRET_KEYS = new Set([
+  'password', 'apikey', 'api_key', 'clientsecret', 'client_secret', 'token', 'secret', 'serviceaccountjson',
+]);
+/** A string map whose keys and non-secret values are trimmed on parse. */
+const trimmedRecord = z.record(z.string(), z.string()).transform((r) => {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(r)) {
+    const key = k.trim();
+    out[key] = SECRET_KEYS.has(key.toLowerCase()) ? v : v.trim();
+  }
+  return out;
+});
+
 export const UserSchema = z.object({
   id: z.string(),
   email: z.string(),
@@ -34,17 +51,17 @@ export const OrgSummarySchema = z.object({
 export type OrgSummary = z.infer<typeof OrgSummarySchema>;
 
 export const LoginRequestSchema = z.object({
-  email: z.string().email('Enter a valid email'),
+  email: z.string().trim().email('Enter a valid email'),
   password: z.string().min(1, 'Password is required'),
 });
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 
 /** Public self-serve signup (cloud): creates an organization + owner. */
 export const SignupRequestSchema = z.object({
-  organizationName: z.string().min(2, 'Organization name is required'),
-  email: z.string().email(),
+  organizationName: z.string().trim().min(2, 'Organization name is required'),
+  email: z.string().trim().email(),
   password: z.string().min(8, 'Password must be at least 8 characters'),
-  name: z.string().optional(),
+  name: z.string().trim().optional(),
 });
 export type SignupRequest = z.infer<typeof SignupRequestSchema>;
 
@@ -54,16 +71,16 @@ export type SetupRequest = z.infer<typeof SetupRequestSchema>;
 
 /** Admin invites a member into the current organization. */
 export const InviteRequestSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().email(),
   role: UserRoleSchema.default('member'),
 });
 export type InviteRequest = z.infer<typeof InviteRequestSchema>;
 
 /** Invitee accepts an invitation and sets their password. */
 export const AcceptInviteRequestSchema = z.object({
-  token: z.string().min(1),
+  token: z.string().trim().min(1),
   password: z.string().min(8, 'Password must be at least 8 characters'),
-  name: z.string().optional(),
+  name: z.string().trim().optional(),
 });
 export type AcceptInviteRequest = z.infer<typeof AcceptInviteRequestSchema>;
 
@@ -88,9 +105,9 @@ export type LlmConfig = z.infer<typeof LlmConfigSchema>;
 /** Omit apiKey to keep the stored one; '' clears it. */
 export const UpdateLlmConfigRequestSchema = z.object({
   enabled: z.boolean().optional(),
-  baseUrl: z.string().optional(),
-  apiKey: z.string().optional(),
-  chatModel: z.string().optional(),
+  baseUrl: z.string().trim().optional(),
+  apiKey: z.string().optional(), // secret — not trimmed
+  chatModel: z.string().trim().optional(),
 });
 export type UpdateLlmConfigRequest = z.infer<typeof UpdateLlmConfigRequestSchema>;
 
@@ -124,10 +141,10 @@ export type SsoConfig = z.infer<typeof SsoConfigSchema>;
 export const UpdateSsoConfigRequestSchema = z.object({
   enabled: z.boolean().optional(),
   enforced: z.boolean().optional(),
-  domain: z.string().optional(),
-  issuer: z.string().optional(),
-  clientId: z.string().optional(),
-  clientSecret: z.string().optional(),
+  domain: z.string().trim().optional(),
+  issuer: z.string().trim().optional(),
+  clientId: z.string().trim().optional(),
+  clientSecret: z.string().optional(), // secret — not trimmed
   defaultRole: UserRoleSchema.optional(),
 });
 export type UpdateSsoConfigRequest = z.infer<typeof UpdateSsoConfigRequestSchema>;
@@ -152,7 +169,7 @@ export type Member = z.infer<typeof MemberSchema>;
 
 /** Replace a member's row-security attributes (admin-only). */
 export const UpdateUserAttributesRequestSchema = z.object({
-  attributes: z.record(z.string(), z.string()),
+  attributes: trimmedRecord,
 });
 export type UpdateUserAttributesRequest = z.infer<typeof UpdateUserAttributesRequestSchema>;
 
@@ -180,9 +197,9 @@ export type SetOrgLimitsRequest = z.infer<typeof SetOrgLimitsRequestSchema>;
 
 /** Direct member creation (legacy admin path; invitations are preferred). */
 export const CreateUserRequestSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().email(),
   password: z.string().min(8, 'Password must be at least 8 characters'),
-  name: z.string().optional(),
+  name: z.string().trim().optional(),
   role: UserRoleSchema.default('member'),
 });
 export type CreateUserRequest = z.infer<typeof CreateUserRequestSchema>;
@@ -193,9 +210,9 @@ export type CreateUserRequest = z.infer<typeof CreateUserRequestSchema>;
 
 /** POST /api/ask — submit a natural-language question. */
 export const AskRequestSchema = z.object({
-  question: z.string().min(3, 'Question is too short').max(1000, 'Question is too long'),
+  question: z.string().trim().min(3, 'Question is too short').max(1000, 'Question is too long'),
   /** Optional: force a specific data source. If omitted, the router picks one. */
-  sourceId: z.string().optional(),
+  sourceId: z.string().trim().optional(),
   /** Conversation to append to. Omit to start a new one (the server creates it). */
   conversationId: z.string().uuid().optional(),
 });
@@ -444,20 +461,20 @@ export type Connector = z.infer<typeof ConnectorSchema>;
 
 /** Create/test a data source from the connection UI. */
 export const CreateSourceRequestSchema = z.object({
-  connectorId: z.string(),
-  name: z.string().min(1, 'Give the source a name'),
-  currency: z.string().optional(),
+  connectorId: z.string().trim(),
+  name: z.string().trim().min(1, 'Give the source a name'),
+  currency: z.string().trim().optional(),
   /** Admin-authored context about the data — used by the LLM for better answers. */
-  instructions: z.string().optional(),
-  config: z.record(z.string(), z.string()).default({}),
+  instructions: z.string().trim().optional(),
+  config: trimmedRecord.default({}),
 });
 export type CreateSourceRequest = z.infer<typeof CreateSourceRequestSchema>;
 
 /** Edit an existing source's admin-editable fields. */
 export const UpdateSourceRequestSchema = z.object({
-  name: z.string().min(1).optional(),
-  currency: z.string().optional(),
-  instructions: z.string().optional(),
+  name: z.string().trim().min(1).optional(),
+  currency: z.string().trim().optional(),
+  instructions: z.string().trim().optional(),
   /** Set the governed access scope (null clears it → full access). */
   accessScope: AccessScopeSchema.nullable().optional(),
   /** Change who can see/query this source. */
@@ -486,9 +503,9 @@ export type MetricsResponse = z.infer<typeof MetricsResponseSchema>;
 
 /** Create or replace a metric (unique per source + name). */
 export const UpsertMetricRequestSchema = z.object({
-  name: z.string().min(1, 'Give the metric a name').max(80),
-  description: z.string().max(300).optional(),
-  definition: z.string().min(1, 'Describe how to compute it').max(2000),
+  name: z.string().trim().min(1, 'Give the metric a name').max(80),
+  description: z.string().trim().max(300).optional(),
+  definition: z.string().trim().min(1, 'Describe how to compute it').max(2000),
 });
 export type UpsertMetricRequest = z.infer<typeof UpsertMetricRequestSchema>;
 
@@ -547,37 +564,37 @@ export const DashboardDetailSchema = DashboardSummarySchema.extend({
 export type DashboardDetail = z.infer<typeof DashboardDetailSchema>;
 
 export const CreateDashboardRequestSchema = z.object({
-  title: z.string().min(1, 'Give the dashboard a name').max(120),
+  title: z.string().trim().min(1, 'Give the dashboard a name').max(120),
   visibility: DashboardVisibilitySchema.optional(),
 });
 export type CreateDashboardRequest = z.infer<typeof CreateDashboardRequestSchema>;
 
 export const UpdateDashboardRequestSchema = z.object({
-  title: z.string().min(1).max(120).optional(),
+  title: z.string().trim().min(1).max(120).optional(),
   visibility: DashboardVisibilitySchema.optional(),
 });
 export type UpdateDashboardRequest = z.infer<typeof UpdateDashboardRequestSchema>;
 
 /** Add a tile by typing a fresh question (the builder path). */
 export const AddTileRequestSchema = z.object({
-  question: z.string().min(1, 'Ask a question').max(1000),
-  title: z.string().max(120).optional(),
+  question: z.string().trim().min(1, 'Ask a question').max(1000),
+  title: z.string().trim().max(120).optional(),
   width: TileWidthSchema.optional(),
 });
 export type AddTileRequest = z.infer<typeof AddTileRequestSchema>;
 
 /** Pin an existing chat answer as a tile (references a stored turn). */
 export const PinTileRequestSchema = z.object({
-  conversationId: z.string(),
+  conversationId: z.string().trim(),
   messageIndex: z.number().int().min(0),
-  title: z.string().max(120).optional(),
+  title: z.string().trim().max(120).optional(),
   width: TileWidthSchema.optional(),
 });
 export type PinTileRequest = z.infer<typeof PinTileRequestSchema>;
 
 /** Edit a tile's presentation-only fields (not its query). */
 export const UpdateTileRequestSchema = z.object({
-  title: z.string().min(1).max(120).optional(),
+  title: z.string().trim().min(1).max(120).optional(),
   width: TileWidthSchema.optional(),
   position: z.number().int().min(0).optional(),
 });
@@ -585,7 +602,7 @@ export type UpdateTileRequest = z.infer<typeof UpdateTileRequestSchema>;
 
 /** Refine a tile conversationally ("remove that column", "make it a bar chart"). */
 export const TileChatRequestSchema = z.object({
-  message: z.string().min(1, 'Say what to change').max(1000),
+  message: z.string().trim().min(1, 'Say what to change').max(1000),
 });
 export type TileChatRequest = z.infer<typeof TileChatRequestSchema>;
 
