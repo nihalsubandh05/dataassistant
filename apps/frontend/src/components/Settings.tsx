@@ -871,6 +871,30 @@ function ConnectorPicker({
   );
 }
 
+/**
+ * Parse a DB connection URL (postgres://, mongodb://, mysql://…) into the form
+ * fields. A convenience so a full URL can be pasted instead of typed field-by-field.
+ */
+function parseConnectionString(raw: string): Record<string, string> | null {
+  try {
+    const u = new URL(raw.trim());
+    const out: Record<string, string> = {};
+    if (u.hostname) out.host = u.hostname;
+    if (u.port) out.port = u.port;
+    if (u.username) out.username = decodeURIComponent(u.username);
+    if (u.password) out.password = decodeURIComponent(u.password);
+    const db = u.pathname.replace(/^\//, '');
+    if (db) out.database = db;
+    const ssl = u.searchParams.get('sslmode') ?? u.searchParams.get('ssl');
+    if (ssl) out.sslmode = ssl === 'require' || ssl === 'true' ? 'true' : 'false';
+    const authSource = u.searchParams.get('authSource');
+    if (authSource) out.authSource = authSource;
+    return Object.keys(out).length ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 function AddSourceForm({
   connector,
   onCancel,
@@ -885,6 +909,22 @@ function AddSourceForm({
   const [config, setConfig] = useState<Record<string, string>>(
     Object.fromEntries(connector.fields.map((f) => [f.key, f.default ?? ''])),
   );
+  const [connString, setConnString] = useState('');
+  // Show the paste box only for URL-style DB connectors (have host + username).
+  const fieldKeys = useMemo(() => new Set(connector.fields.map((f) => f.key)), [connector]);
+  const urlParseable = fieldKeys.has('host') && fieldKeys.has('username');
+
+  // Paste a full URL → split it into the individual fields (only known keys).
+  const applyConnString = (raw: string) => {
+    setConnString(raw);
+    const parsed = parseConnectionString(raw);
+    if (!parsed) return;
+    setConfig((c) => {
+      const next = { ...c };
+      for (const [k, v] of Object.entries(parsed)) if (fieldKeys.has(k)) next[k] = v;
+      return next;
+    });
+  };
   const [testState, setTestState] = useState<{ ok?: boolean; entities?: string[]; error?: string } | null>(
     null,
   );
@@ -943,6 +983,22 @@ function AddSourceForm({
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder={connector.name} />
         <span className="field__help">What your team sees in the sidebar.</span>
       </label>
+
+      {urlParseable && (
+        <label className="field">
+          Paste a connection string <span className="field__optional">— optional shortcut</span>
+          <input
+            value={connString}
+            onChange={(e) => applyConnString(e.target.value)}
+            placeholder="postgres://user:pass@host:5432/database"
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <span className="field__help">
+            Paste a full URL and we’ll split it into the fields below — then review and Test.
+          </span>
+        </label>
+      )}
 
       {connector.fields.map((f) => (
         <label key={f.key} className="field">

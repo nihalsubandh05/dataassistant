@@ -42,7 +42,12 @@ export const sourcesRouter = Router();
 
 function connectionUrlFor(connectorId: string, config: Record<string, string>): string {
   const plugin = getConnectorPlugin(connectorId);
-  return plugin?.buildConnectionString ? plugin.buildConnectionString(config) : (config.connectionUrl ?? '');
+  // Trim stray whitespace from connection fields (a common copy-paste artifact —
+  // a trailing space in the host makes the whole URL unusable). Passwords are
+  // left untouched in case a space is significant.
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(config)) clean[k] = k === 'password' ? v : v.trim();
+  return plugin?.buildConnectionString ? plugin.buildConnectionString(clean) : (clean.connectionUrl ?? '');
 }
 
 /** Hide any password in a connection URL so it is safe to show in the UI. */
