@@ -102,6 +102,41 @@ export async function listMembershipsForUser(pool: pg.Pool, userId: string): Pro
   return rows.map((r) => ({ orgId: r.org_id, orgName: r.org_name, role: asRole(r.role) }));
 }
 
+/** Change a member's role within an org. Returns the new role, or null if the
+ *  user isn't a member of that org. */
+export async function updateMemberRole(
+  pool: pg.Pool,
+  orgId: string,
+  userId: string,
+  role: UserRole,
+): Promise<{ role: UserRole } | null> {
+  const { rows } = await pool.query<{ role: string }>(
+    `UPDATE org_members SET role = $3
+      WHERE org_id = $1::bigint AND user_id = $2::bigint
+      RETURNING role`,
+    [orgId, userId, role],
+  );
+  return rows[0] ? { role: asRole(rows[0].role) } : null;
+}
+
+/** Remove a member from an org. Returns true if a membership was deleted. */
+export async function removeMember(pool: pg.Pool, orgId: string, userId: string): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    `DELETE FROM org_members WHERE org_id = $1::bigint AND user_id = $2::bigint`,
+    [orgId, userId],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+/** How many owners the org has — used to protect against removing the last one. */
+export async function countOwners(pool: pg.Pool, orgId: string): Promise<number> {
+  const { rows } = await pool.query<{ count: number }>(
+    `SELECT count(*)::int AS count FROM org_members WHERE org_id = $1::bigint AND role = 'owner'`,
+    [orgId],
+  );
+  return rows[0]?.count ?? 0;
+}
+
 /** Members of an org (for the Members admin screen). */
 export async function listMembers(pool: pg.Pool, orgId: string): Promise<OrgMember[]> {
   const { rows } = await pool.query<{

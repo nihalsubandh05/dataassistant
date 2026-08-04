@@ -156,6 +156,12 @@ export const UpdateUserAttributesRequestSchema = z.object({
 });
 export type UpdateUserAttributesRequest = z.infer<typeof UpdateUserAttributesRequestSchema>;
 
+/** Change a member's role within the active org (admin; owner for owner changes). */
+export const UpdateMemberRoleRequestSchema = z.object({
+  role: UserRoleSchema,
+});
+export type UpdateMemberRoleRequest = z.infer<typeof UpdateMemberRoleRequestSchema>;
+
 /** Direct member creation (legacy admin path; invitations are preferred). */
 export const CreateUserRequestSchema = z.object({
   email: z.string().email(),

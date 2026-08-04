@@ -10,6 +10,7 @@ export interface UserRow {
   name: string | null;
   role: UserRole;
   active: boolean;
+  emailVerified: boolean;
   passwordHash: string;
 }
 
@@ -33,6 +34,7 @@ interface UserDbRow {
   name: string | null;
   role: string;
   active: boolean;
+  email_verified: boolean;
   password_hash: string;
   attributes: UserAttributes | null;
   created_at: Date;
@@ -47,6 +49,7 @@ function toRow(r: UserDbRow): UserRow {
     name: r.name,
     role: asRole(r.role),
     active: r.active,
+    emailVerified: r.email_verified,
     passwordHash: r.password_hash,
   };
 }
@@ -65,20 +68,31 @@ function toPublic(r: UserDbRow): PublicUser {
 
 export async function createUser(
   pool: pg.Pool,
-  input: { email: string; passwordHash: string; name?: string | null; role?: UserRole },
+  input: {
+    email: string;
+    passwordHash: string;
+    name?: string | null;
+    role?: UserRole;
+    emailVerified?: boolean;
+  },
 ): Promise<PublicUser> {
   const { rows } = await pool.query<UserDbRow>(
-    `INSERT INTO users (email, password_hash, name, role)
-     VALUES (lower($1), $2, $3, $4)
-     RETURNING id::text, email, name, role, active, password_hash, attributes, created_at`,
-    [input.email, input.passwordHash, input.name ?? null, input.role ?? 'member'],
+    `INSERT INTO users (email, password_hash, name, role, email_verified)
+     VALUES (lower($1), $2, $3, $4, $5)
+     RETURNING id::text, email, name, role, active, email_verified, password_hash, attributes, created_at`,
+    [input.email, input.passwordHash, input.name ?? null, input.role ?? 'member', input.emailVerified ?? true],
   );
   return toPublic(rows[0]!);
 }
 
+/** Mark a user's email verified (activates a self-serve signup). */
+export async function markEmailVerified(pool: pg.Pool, userId: string): Promise<void> {
+  await pool.query('UPDATE users SET email_verified = true WHERE id = $1::bigint', [userId]);
+}
+
 export async function getUserByEmail(pool: pg.Pool, email: string): Promise<UserRow | null> {
   const { rows } = await pool.query<UserDbRow>(
-    `SELECT id::text, email, name, role, active, password_hash, created_at
+    `SELECT id::text, email, name, role, active, email_verified, password_hash, created_at
        FROM users WHERE lower(email) = lower($1)`,
     [email],
   );
@@ -87,7 +101,7 @@ export async function getUserByEmail(pool: pg.Pool, email: string): Promise<User
 
 export async function getUserById(pool: pg.Pool, id: string): Promise<UserRow | null> {
   const { rows } = await pool.query<UserDbRow>(
-    `SELECT id::text, email, name, role, active, password_hash, created_at
+    `SELECT id::text, email, name, role, active, email_verified, password_hash, created_at
        FROM users WHERE id = $1::bigint`,
     [id],
   );

@@ -373,6 +373,13 @@ export async function runMigrations(
           updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );`,
     },
+    {
+      // Email verification for self-serve signup. Defaults TRUE so all existing,
+      // invited, SSO, and admin-seeded users are already considered verified —
+      // only the public signup path creates unverified users, gated at login.
+      id: '024_email_verified',
+      sql: `ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT true;`,
+    },
   ];
 
   const client = await pool.connect();
