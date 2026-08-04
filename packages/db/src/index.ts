@@ -15,3 +15,4 @@ export * from './dashboards.js';
 export * from './sso.js';
 export * from './orgLlm.js';
 export * from './usage.js';
+export * from './schedules.js';

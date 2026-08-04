@@ -389,6 +389,36 @@ export async function runMigrations(
         ALTER TABLE organizations ADD COLUMN IF NOT EXISTS daily_question_limit  INTEGER;
         ALTER TABLE organizations ADD COLUMN IF NOT EXISTS daily_cost_limit_usd  DOUBLE PRECISION;`,
     },
+    {
+      // Proactive engine: a schedule delivers a dashboard as an email digest on a
+      // cadence. `next_run_at` is precomputed (tz-aware) so the runner can find due
+      // rows with a cheap indexed query. The friendly cadence (frequency/hour/…) is
+      // stored so the UI can render it; the cron is derived from it when scheduling.
+      id: '026_schedules',
+      sql: `
+        CREATE TABLE IF NOT EXISTS schedules (
+          id            BIGSERIAL PRIMARY KEY,
+          org_id        BIGINT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+          owner_user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,
+          owner_email   TEXT,
+          name          TEXT NOT NULL DEFAULT 'Scheduled report',
+          dashboard_id  BIGINT NOT NULL REFERENCES dashboards(id) ON DELETE CASCADE,
+          frequency     TEXT NOT NULL DEFAULT 'daily' CHECK (frequency IN ('daily','weekdays','weekly')),
+          hour          INT NOT NULL DEFAULT 8  CHECK (hour   BETWEEN 0 AND 23),
+          minute        INT NOT NULL DEFAULT 0  CHECK (minute BETWEEN 0 AND 59),
+          weekday       INT CHECK (weekday BETWEEN 0 AND 6),
+          timezone      TEXT NOT NULL DEFAULT 'UTC',
+          recipients    JSONB NOT NULL DEFAULT '[]'::jsonb,
+          enabled       BOOLEAN NOT NULL DEFAULT true,
+          last_run_at   TIMESTAMPTZ,
+          last_status   TEXT,
+          next_run_at   TIMESTAMPTZ,
+          created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+          updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS schedules_org_idx ON schedules (org_id);
+        CREATE INDEX IF NOT EXISTS schedules_due_idx ON schedules (next_run_at) WHERE enabled;`,
+    },
   ];
 
   const client = await pool.connect();
