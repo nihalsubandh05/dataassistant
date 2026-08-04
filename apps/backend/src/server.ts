@@ -25,6 +25,7 @@ import { llmRouter } from "./routes/llm.js";
 import { exportRouter } from "./routes/export.js";
 import { healthRouter } from "./routes/health.js";
 import { sourcesRouter } from "./routes/sources.js";
+import { usageRouter } from "./routes/usage.js";
 import { redis, redisShutdown } from "./services/redis.js";
 import { sources } from "./services/sources.js";
 
@@ -157,6 +158,7 @@ app.use("/api/export", requireAuth);
 app.use("/api/evals", requireAuth);
 app.use("/api/dashboards", requireAuth);
 app.use("/api/llm", requireAuth);
+app.use("/api/usage", requireAuth);
 app.use("/api", conversationsRouter);
 app.use("/api", dashboardsRouter);
 app.use("/api", llmRouter);
@@ -165,6 +167,7 @@ app.use("/api", evalsRouter);
 app.use("/api", exportRouter);
 app.use("/api", sourcesRouter);
 app.use("/api", connectorsRouter);
+app.use("/api", usageRouter);
 app.use("/api", askRouter);
 
 // Centralised error handler (four args => Express treats it as error middleware).

@@ -5,6 +5,7 @@ import { logger } from '../logger.js';
 import { activeOrgId } from '../middleware/auth.js';
 import { runPipeline } from '../pipeline/orchestrator.js';
 import { PipelineError } from '../pipeline/types.js';
+import { getQuotaStatus } from '../services/quota.js';
 import { appPool } from '../services/sources.js';
 
 export const askRouter = Router();
@@ -50,6 +51,24 @@ askRouter.post('/ask', async (req, res) => {
   const uid = req.auth?.sub ?? null;
   const userEmail = req.auth?.email ?? null;
   const startedAt = Date.now();
+
+  // Daily cost backstop: if this org has hit its cap, block before the (expensive)
+  // pipeline runs. Recorded as a 'blocked' audit decision, like a governance stop.
+  const quota = await getQuotaStatus(orgId);
+  if (!quota.ok) {
+    emit({ type: 'error', message: quota.message ?? 'Daily usage limit reached.', stage: 'validation' });
+    void appendAudit(appPool, {
+      orgId,
+      userId: uid,
+      userEmail,
+      question,
+      decision: 'blocked',
+      detail: 'daily quota exceeded',
+      latencyMs: Date.now() - startedAt,
+    }).catch((err) => logger.warn({ err }, 'audit write failed'));
+    if (!clientGone) res.end();
+    return;
+  }
 
   // Resolve (or create) the conversation this message belongs to. The
   // conversation id doubles as the memory session key, so follow-ups resolve

@@ -37,6 +37,7 @@ import type {
   UpdateSourceRequest,
   UpdateTileRequest,
   UpsertMetricRequest,
+  UsageResponse,
   UsageStats,
   User,
   UserRole,
@@ -142,6 +143,28 @@ export async function removeMember(userId: string): Promise<void> {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(data.error ?? `Failed to remove member (${res.status})`);
   }
+}
+
+// --------------------------------------------------------------- usage & limits
+export async function getUsage(): Promise<UsageResponse> {
+  const res = await fetch(`${API_BASE}/api/usage`, withCreds);
+  if (!res.ok) throw new Error(`Failed to load usage (${res.status})`);
+  return (await res.json()) as UsageResponse;
+}
+/** Owner-only: set (or clear with null) the org's daily limit overrides. */
+export async function setOrgLimits(limits: {
+  dailyQuestions?: number | null;
+  dailyCostUsd?: number | null;
+}): Promise<UsageResponse> {
+  const res = await fetch(`${API_BASE}/api/usage/limits`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(limits),
+  });
+  const data = (await res.json().catch(() => ({}))) as UsageResponse & { error?: string };
+  if (!res.ok) throw new Error(data.error ?? `Failed to save limits (${res.status})`);
+  return data;
 }
 
 // ----------------------------------------------------------------- connectors
