@@ -77,8 +77,20 @@ export interface AuthResult {
 export function setupAccount(input: { organizationName: string; email: string; password: string; name?: string }) {
   return post<AuthResult>('/api/auth/setup', input);
 }
+/**
+ * Signup returns either a "check your email" result (when email verification is
+ * enabled) or a full session (self-host without an email provider — auto-verified).
+ */
+export interface PendingVerification {
+  needsVerification: true;
+  email: string;
+}
+export type SignupResult = PendingVerification | AuthResult;
 export function signup(input: { organizationName: string; email: string; password: string; name?: string }) {
-  return post<AuthResult>('/api/auth/signup', input);
+  return post<SignupResult>('/api/auth/signup', input);
+}
+export function resendVerification(email: string) {
+  return post<{ ok: true }>('/api/auth/resend-verification', { email });
 }
 export function acceptInvite(input: { token: string; password: string; name?: string }) {
   return post<AuthResult>('/api/auth/accept-invite', input);
@@ -107,6 +119,29 @@ export function inviteMember(email: string, role: UserRole) {
     email,
     role,
   });
+}
+/** Change a member's role in the active org (admin; owner for owner changes). */
+export async function changeMemberRole(userId: string, role: UserRole): Promise<UserRole> {
+  const res = await fetch(`${API_BASE}/api/auth/members/${encodeURIComponent(userId)}/role`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ role }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { role?: UserRole; error?: string };
+  if (!res.ok) throw new Error(data.error ?? `Failed to change role (${res.status})`);
+  return data.role ?? role;
+}
+/** Remove a member from the active org. */
+export async function removeMember(userId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/auth/members/${encodeURIComponent(userId)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error ?? `Failed to remove member (${res.status})`);
+  }
 }
 
 // ----------------------------------------------------------------- connectors

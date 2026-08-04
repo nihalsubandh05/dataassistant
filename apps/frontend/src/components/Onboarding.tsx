@@ -1,6 +1,6 @@
 import type { User } from '@dataassistant/shared';
 import { useEffect, useState } from 'react';
-import { login, setupAccount, signup, ssoLookup, ssoStartUrl } from '../api.js';
+import { login, resendVerification, setupAccount, signup, ssoLookup, ssoStartUrl } from '../api.js';
 
 const SSO_ERRORS: Record<string, string> = {
   not_configured: 'No single sign-on is configured for that email domain.',
@@ -10,6 +10,12 @@ const SSO_ERRORS: Record<string, string> = {
   start_failed: 'Could not start single sign-on. Check the SSO configuration.',
   callback_failed: 'Single sign-on failed. Please try again or contact your admin.',
   provisioning_failed: 'Could not create your account. Contact your admin.',
+};
+
+const VERIFY_ERRORS: Record<string, string> = {
+  invalid: 'That verification link is invalid or has expired. Try signing in to get a new one.',
+  no_org: 'Your account has no workspace. Please sign up again.',
+  failed: 'We couldn’t verify your email. Please try again.',
 };
 
 interface Props {
@@ -34,12 +40,20 @@ export function Onboarding({ needsSetup, signupEnabled, onLoggedIn }: Props) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // When set, we show the "check your email" screen instead of the form.
+  const [pendingEmail, setPendingEmail] = useState('');
+  const [resent, setResent] = useState(false);
 
-  // Surface an SSO failure passed back on the redirect (?sso_error=…).
+  // Surface an SSO or verification failure passed back on the redirect.
   useEffect(() => {
-    const code = new URLSearchParams(window.location.search).get('sso_error');
-    if (code) {
-      setError(SSO_ERRORS[code] ?? 'Single sign-on failed. Please try again.');
+    const params = new URLSearchParams(window.location.search);
+    const sso = params.get('sso_error');
+    const verify = params.get('verify_error');
+    if (sso) {
+      setError(SSO_ERRORS[sso] ?? 'Single sign-on failed. Please try again.');
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (verify) {
+      setError(VERIFY_ERRORS[verify] ?? 'Email verification failed. Please try again.');
       window.history.replaceState({}, '', window.location.pathname);
     }
   }, []);
@@ -81,16 +95,67 @@ export function Onboarding({ needsSetup, signupEnabled, onLoggedIn }: Props) {
         onLoggedIn(r.user);
       } else if (isSignup) {
         const r = await signup(base);
-        onLoggedIn(r.user);
+        // With email verification on, show "check your email"; otherwise (self-host
+        // without email) signup returns a session and we're logged straight in.
+        if ('needsVerification' in r) setPendingEmail(r.email);
+        else onLoggedIn(r.user);
       } else {
         onLoggedIn(await login(email, password));
       }
     } catch (err) {
-      setError((err as Error).message);
+      const message = (err as Error).message;
+      // An unverified account gets routed to the check-your-email screen.
+      if (/verify your email/i.test(message)) {
+        setPendingEmail(email);
+      } else {
+        setError(message);
+      }
     } finally {
       setBusy(false);
     }
   };
+
+  const resend = async () => {
+    setResent(false);
+    try {
+      await resendVerification(pendingEmail);
+      setResent(true);
+    } catch {
+      setResent(true); // response is intentionally opaque
+    }
+  };
+
+  if (pendingEmail) {
+    return (
+      <div className="login">
+        <div className="login__card">
+          <div className="login__brand">
+            <span className="brand__mark" aria-hidden>▦</span>
+            <span>Data Assistant</span>
+          </div>
+          <h2>Check your email</h2>
+          <p className="login__hint">
+            We sent a verification link to <strong>{pendingEmail}</strong>. Click it to activate your
+            workspace, then you’ll be signed in.
+          </p>
+          <button type="button" onClick={() => void resend()} disabled={resent}>
+            {resent ? 'Verification email sent' : 'Resend verification email'}
+          </button>
+          <p className="login__toggle">
+            <button
+              type="button"
+              onClick={() => {
+                setPendingEmail('');
+                setResent(false);
+              }}
+            >
+              Back to sign in
+            </button>
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   const title = isSetup
     ? 'Set up your workspace'

@@ -1,19 +1,25 @@
 import {
   addMember,
+  countOwners,
   countUsers,
   createInvitation,
   createOrganization,
   createUser,
   getInvitationByToken,
+  getMembership,
   getOrganization,
   getOrgSso,
   getOrgSsoByDomain,
   getUserByEmail,
+  getUserById,
   listMembers,
   listMembershipsForUser,
   listPendingInvitations,
+  markEmailVerified,
   markInvitationAccepted,
+  removeMember,
   setUserAttributes,
+  updateMemberRole,
   upsertOrgSso,
   type UserRole,
 } from '@dataassistant/db';
@@ -25,6 +31,7 @@ import {
   SignupRequestSchema,
   SsoConfigSchema,
   SsoLookupResponseSchema,
+  UpdateMemberRoleRequestSchema,
   UpdateSsoConfigRequestSchema,
   UpdateUserAttributesRequestSchema,
 } from '@dataassistant/shared';
@@ -34,7 +41,7 @@ import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { activeOrgId, requireAdmin, requireAuth } from '../middleware/auth.js';
 import { hashPassword, signShortLived, signToken, verifyPassword, verifyShortLived } from '../services/auth.js';
-import { email, inviteUrl } from '../services/email.js';
+import { email, emailDeliveryEnabled, inviteUrl, verifyUrl } from '../services/email.js';
 import { buildAuthUrl, discover, exchangeCode, pkcePair, randomToken, verifyIdToken } from '../services/oidc.js';
 import { appPool } from '../services/sources.js';
 
@@ -75,6 +82,12 @@ interface SsoTx {
 }
 
 const domainOf = (email: string): string => (email.split('@')[1] ?? '').trim().toLowerCase();
+
+/** Send a 24h email-verification link for a freshly signed-up (unverified) user. */
+async function sendVerificationEmail(user: { id: string; email: string }): Promise<void> {
+  const token = signShortLived({ sub: user.id, email: user.email, purpose: 'verify_email' }, '1d');
+  await email.sendVerification(user.email, { verifyUrl: verifyUrl(token) });
+}
 
 /**
  * The public origin the browser reached us at — for the OIDC redirect URI. This
@@ -126,7 +139,11 @@ authRouter.post('/auth/setup', async (req, res, next) => {
   }
 });
 
-/** POST /api/auth/signup — public self-serve signup (cloud). Creates org + owner. */
+/**
+ * POST /api/auth/signup — public self-serve signup (cloud). Creates the org +
+ * owner as UNVERIFIED and emails a verification link; the account can't log in
+ * until it's verified. Returns { needsVerification } rather than a session.
+ */
 authRouter.post('/auth/signup', async (req, res, next) => {
   try {
     if (!config.auth.signupEnabled) {
@@ -138,7 +155,18 @@ authRouter.post('/auth/signup', async (req, res, next) => {
       res.status(400).json({ error: 'Invalid request', details: parsed.error.flatten() });
       return;
     }
-    if (await getUserByEmail(appPool, parsed.data.email)) {
+    // Verify by email only when the app can actually send it. With no email
+    // provider (typical self-host), signup auto-verifies and logs straight in.
+    const requireVerification = emailDeliveryEnabled;
+
+    const existing = await getUserByEmail(appPool, parsed.data.email);
+    if (existing) {
+      // A pending (unverified) signup just gets a fresh link, not an error.
+      if (!existing.emailVerified) {
+        await sendVerificationEmail(existing);
+        res.status(200).json({ needsVerification: true, email: existing.email });
+        return;
+      }
       res.status(409).json({ error: 'An account with that email already exists.' });
       return;
     }
@@ -148,11 +176,67 @@ authRouter.post('/auth/signup', async (req, res, next) => {
       passwordHash: await hashPassword(parsed.data.password),
       name: parsed.data.name ?? null,
       role: 'owner',
+      emailVerified: !requireVerification,
     });
     await addMember(appPool, { orgId: org.id, userId: user.id, role: 'owner' });
+    if (requireVerification) {
+      await sendVerificationEmail({ id: user.id, email: user.email });
+      res.status(201).json({ needsVerification: true, email: user.email });
+      return;
+    }
+    // No email to verify against — sign in immediately.
     res.status(201).json(startSession(res, user, { id: org.id, name: org.name, role: 'owner' }));
   } catch (err) {
     next(err);
+  }
+});
+
+/** POST /api/auth/resend-verification — re-send the verify link (always 200). */
+authRouter.post('/auth/resend-verification', async (req, res, next) => {
+  try {
+    const target = String((req.body as { email?: string } | undefined)?.email ?? '');
+    const user = target ? await getUserByEmail(appPool, target) : null;
+    if (user && !user.emailVerified) await sendVerificationEmail(user);
+    // Never reveal whether an account exists / its state.
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** GET /api/auth/verify?token= — verify an email, start the session, redirect. */
+authRouter.get('/auth/verify', async (req, res) => {
+  const base = ssoBaseUrl(req);
+  try {
+    const token = String(req.query.token ?? '');
+    const payload = token
+      ? verifyShortLived<{ sub: string; email: string; purpose: string }>(token)
+      : null;
+    if (!payload || payload.purpose !== 'verify_email') {
+      res.redirect(`${base}/?verify_error=invalid`);
+      return;
+    }
+    const user = await getUserById(appPool, payload.sub);
+    if (!user) {
+      res.redirect(`${base}/?verify_error=invalid`);
+      return;
+    }
+    await markEmailVerified(appPool, user.id);
+    const memberships = await listMembershipsForUser(appPool, user.id);
+    const active = memberships[0];
+    if (!active) {
+      res.redirect(`${base}/?verify_error=no_org`);
+      return;
+    }
+    startSession(res, { id: user.id, email: user.email, name: user.name }, {
+      id: active.orgId,
+      name: active.orgName,
+      role: active.role,
+    });
+    res.redirect(`${base}/?verified=1`);
+  } catch (err) {
+    logger.error({ err }, 'email verification failed');
+    res.redirect(`${base}/?verify_error=failed`);
   }
 });
 
@@ -175,6 +259,13 @@ authRouter.post('/auth/login', async (req, res, next) => {
     const ok = user && user.active && (await verifyPassword(parsed.data.password, user.passwordHash));
     if (!ok || !user) {
       res.status(401).json({ error: 'Invalid email or password' });
+      return;
+    }
+    if (!user.emailVerified) {
+      res.status(403).json({
+        error: 'Please verify your email — check your inbox for the verification link.',
+        needsVerification: true,
+      });
       return;
     }
     const memberships = await listMembershipsForUser(appPool, user.id);
@@ -260,6 +351,84 @@ authRouter.patch('/auth/users/:id/attributes', requireAdmin, async (req, res, ne
     }
     const attributes = await setUserAttributes(appPool, req.params.id ?? '', parsed.data.attributes);
     res.json({ attributes });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * PATCH /api/auth/members/:userId/role — change a member's role in the active org.
+ * Admins manage admins/members; only an owner may promote to or demote an owner,
+ * and the last remaining owner can never be demoted.
+ */
+authRouter.patch('/auth/members/:userId/role', requireAdmin, async (req, res, next) => {
+  try {
+    const parsed = UpdateMemberRoleRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid request', details: parsed.error.flatten() });
+      return;
+    }
+    const orgId = await activeOrgId(req);
+    const targetId = req.params.userId ?? '';
+    const actorRole = req.auth?.role;
+    const newRole = parsed.data.role;
+
+    if (targetId === req.auth?.sub) {
+      res.status(400).json({ error: "You can't change your own role." });
+      return;
+    }
+    const target = await getMembership(appPool, orgId, targetId);
+    if (!target) {
+      res.status(404).json({ error: 'That user is not a member of this organization.' });
+      return;
+    }
+    // Touching an owner (either the current role or the target role) is owner-only.
+    if ((target.role === 'owner' || newRole === 'owner') && actorRole !== 'owner') {
+      res.status(403).json({ error: 'Only an owner can manage owners.' });
+      return;
+    }
+    // Never leave the org without an owner.
+    if (target.role === 'owner' && newRole !== 'owner' && (await countOwners(appPool, orgId)) <= 1) {
+      res.status(400).json({ error: 'Cannot demote the last owner. Promote another owner first.' });
+      return;
+    }
+    const updated = await updateMemberRole(appPool, orgId, targetId, newRole);
+    res.json({ role: updated?.role ?? newRole });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * DELETE /api/auth/members/:userId — remove a member from the active org. Admins
+ * remove admins/members; only an owner removes an owner; the last owner and the
+ * caller themselves can't be removed here.
+ */
+authRouter.delete('/auth/members/:userId', requireAdmin, async (req, res, next) => {
+  try {
+    const orgId = await activeOrgId(req);
+    const targetId = req.params.userId ?? '';
+    const actorRole = req.auth?.role;
+
+    if (targetId === req.auth?.sub) {
+      res.status(400).json({ error: "You can't remove yourself." });
+      return;
+    }
+    const target = await getMembership(appPool, orgId, targetId);
+    if (!target) {
+      res.status(404).json({ error: 'That user is not a member of this organization.' });
+      return;
+    }
+    if (target.role === 'owner' && actorRole !== 'owner') {
+      res.status(403).json({ error: 'Only an owner can remove an owner.' });
+      return;
+    }
+    if (target.role === 'owner' && (await countOwners(appPool, orgId)) <= 1) {
+      res.status(400).json({ error: 'Cannot remove the last owner. Promote another owner first.' });
+      return;
+    }
+    await removeMember(appPool, orgId, targetId);
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }
@@ -512,7 +681,8 @@ authRouter.post('/auth/accept-invite', async (req, res, next) => {
         name: parsed.data.name ?? null,
         role: inv.role,
       });
-      user = { ...created, passwordHash: '' };
+      // Accepting an invite proves control of the mailbox — treat as verified.
+      user = { ...created, emailVerified: true, passwordHash: '' };
     }
     await addMember(appPool, { orgId: inv.orgId, userId: user.id, role: inv.role });
     await markInvitationAccepted(appPool, inv.id);

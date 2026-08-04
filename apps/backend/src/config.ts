@@ -41,6 +41,11 @@ const EnvSchema = z.object({
   LANGFUSE_SECRET_KEY: z.string().optional(),
   LANGFUSE_BASE_URL: z.string().url().default('https://cloud.langfuse.com'),
 
+  // Email (transactional). With RESEND_API_KEY set, real email is sent via Resend;
+  // otherwise a console provider logs links (dev / self-host without email).
+  RESEND_API_KEY: z.string().optional(),
+  EMAIL_FROM: z.string().default('Data Assistant <onboarding@resend.dev>'),
+
   // The app's own database (metadata + pgvector). Data sources are added by admins
   // through the UI, not via env.
   APP_DATABASE_URL: z.string().min(1, 'APP_DATABASE_URL is required'),
@@ -136,6 +141,10 @@ function loadConfig() {
       publicKey: env.LANGFUSE_PUBLIC_KEY ?? '',
       secretKey: env.LANGFUSE_SECRET_KEY ?? '',
       baseUrl: env.LANGFUSE_BASE_URL,
+    },
+    email: {
+      resendApiKey: env.RESEND_API_KEY,
+      from: env.EMAIL_FROM,
     },
     db: {
       appUrl: env.APP_DATABASE_URL,

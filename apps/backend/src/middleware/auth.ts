@@ -36,7 +36,29 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction): v
   });
 }
 
-/** The active org for a request — the session's org, or the default (auth off). */
+/** Require the organization owner (for owner-only actions like managing owners). */
+export function requireOwner(req: Request, res: Response, next: NextFunction): void {
+  requireAuth(req, res, () => {
+    if (config.auth.enabled && req.auth?.role !== 'owner') {
+      res.status(403).json({ error: 'Owner access required' });
+      return;
+    }
+    next();
+  });
+}
+
+/**
+ * The active org for a request. With auth ON, the session's org is mandatory —
+ * we throw rather than silently fall back, so a data route that forgot its
+ * `requireAuth` guard fails loudly instead of leaking the Default org's data.
+ * The Default org is only ever used when auth is explicitly disabled (local dev).
+ */
 export async function activeOrgId(req: Request): Promise<string> {
+  if (config.auth.enabled) {
+    if (!req.auth?.orgId) {
+      throw new Error('activeOrgId called without an authenticated session (missing requireAuth guard?)');
+    }
+    return req.auth.orgId;
+  }
   return req.auth?.orgId ?? (await getOrCreateDefaultOrgId());
 }

@@ -23,6 +23,7 @@ import {
   deleteSource,
   fetchSources,
   fetchUsageStats,
+  changeMemberRole,
   getLlmConfig,
   getSourceSchema,
   getSsoConfig,
@@ -34,6 +35,7 @@ import {
   listMetrics,
   previewUpload,
   reindexSource,
+  removeMember,
   runEvals,
   saveLlmConfig,
   saveMetric,
@@ -1567,6 +1569,7 @@ function MembersPanel({ user }: { user: User | null }) {
   const [busy, setBusy] = useState(false);
 
   const canManage = user?.role === 'owner' || user?.role === 'admin';
+  const isOwner = user?.role === 'owner';
 
   const refresh = () => {
     listMembers()
@@ -1641,15 +1644,34 @@ function MembersPanel({ user }: { user: User | null }) {
       <h3>Members</h3>
       <ul className="member-list">
         {members.map((m) => (
-          <MemberRow key={m.userId} member={m} canManage={canManage} />
+          <MemberRow
+            key={m.userId}
+            member={m}
+            canManage={canManage}
+            isOwner={isOwner}
+            isSelf={m.userId === user?.id}
+            onChanged={refresh}
+          />
         ))}
       </ul>
     </div>
   );
 }
 
-/** One member row, with an admin editor for row-security attributes. */
-function MemberRow({ member, canManage }: { member: Member; canManage: boolean }) {
+/** One member row: role controls, removal, and an editor for row-security attributes. */
+function MemberRow({
+  member,
+  canManage,
+  isOwner,
+  isSelf,
+  onChanged,
+}: {
+  member: Member;
+  canManage: boolean;
+  isOwner: boolean;
+  isSelf: boolean;
+  onChanged: () => void;
+}) {
   const [attrs, setAttrs] = useState<Array<{ key: string; value: string }>>(
     Object.entries(member.attributes ?? {}).map(([key, value]) => ({ key, value })),
   );
@@ -1657,6 +1679,39 @@ function MemberRow({ member, canManage }: { member: Member; canManage: boolean }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+  const [roleBusy, setRoleBusy] = useState(false);
+
+  // An admin can manage members/admins; only an owner can touch an owner or grant
+  // ownership — mirror the server rules so the UI never offers a forbidden action.
+  const canEditRole = canManage && !isSelf && (member.role !== 'owner' || isOwner);
+  const roleOptions: UserRole[] = isOwner ? ['owner', 'admin', 'member'] : ['admin', 'member'];
+
+  const setRole = async (role: UserRole) => {
+    if (role === member.role) return;
+    setRoleBusy(true);
+    setError('');
+    try {
+      await changeMemberRole(member.userId, role);
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRoleBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!confirm(`Remove ${member.name || member.email} from this organization?`)) return;
+    setRoleBusy(true);
+    setError('');
+    try {
+      await removeMember(member.userId);
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+      setRoleBusy(false);
+    }
+  };
 
   const setPair = (i: number, patch: Partial<{ key: string; value: string }>) =>
     setAttrs((a) => a.map((p, j) => (j === i ? { ...p, ...patch } : p)));
@@ -1684,10 +1739,42 @@ function MemberRow({ member, canManage }: { member: Member; canManage: boolean }
     <li className="member-list__item member-list__item--stack">
       <div className="member-list__top">
         <div>
-          <div className="member-list__name">{member.name || member.email}</div>
+          <div className="member-list__name">
+            {member.name || member.email}
+            {isSelf && <span className="muted"> (you)</span>}
+          </div>
           <div className="muted">{member.email}</div>
         </div>
-        <span className={`role-pill role-pill--${member.role}`}>{member.role}</span>
+        <div className="member-list__controls">
+          {canEditRole ? (
+            <select
+              className="role-select"
+              value={member.role}
+              disabled={roleBusy}
+              onChange={(e) => void setRole(e.target.value as UserRole)}
+              aria-label={`Role for ${member.email}`}
+            >
+              {roleOptions.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className={`role-pill role-pill--${member.role}`}>{member.role}</span>
+          )}
+          {canManage && !isSelf && (member.role !== 'owner' || isOwner) && (
+            <button
+              type="button"
+              className="btn-ghost btn-ghost--sm btn-ghost--danger"
+              onClick={() => void remove()}
+              disabled={roleBusy}
+              title="Remove from organization"
+            >
+              Remove
+            </button>
+          )}
+        </div>
       </div>
       {canManage && member.role === 'member' && (
         <div className="member-attrs">

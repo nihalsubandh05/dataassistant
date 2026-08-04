@@ -2116,6 +2116,16 @@ code, pre, .mono {
   justify-content: space-between;
   align-items: center;
 }
+.member-list__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.role-select {
+  padding: 4px 26px 4px 10px;
+  font-size: 0.82rem;
+  text-transform: capitalize;
+}
 .member-attrs {
   padding-top: 8px;
   border-top: 1px dashed var(--border);
