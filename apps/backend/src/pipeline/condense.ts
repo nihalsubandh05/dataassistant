@@ -43,8 +43,9 @@ Rewrite ONLY when the message truly depends on earlier turns to be understood:
 - an ellipsis/continuation: "and for last year?", "just the top 3", "by region instead", "what about X?".
 When you do rewrite:
 - Resolve the reference to the turn the user points at. If they NAME the topic ("go back to revenue", "the revenue total"), use THAT topic — otherwise the most recent relevant turn.
+- When the reference points at a prior RESULT SET ("those", "them", "just those", "the same ones", "of these"), carry forward ALL constraints from that turn — time ranges, regions, categories, channels, statuses, and any other filters — into the standalone question. (e.g. after "orders in the last 90 days", "what's the revenue for just those?" → "total revenue for orders in the last 90 days".)
 - Keep relative time expressions RELATIVE — never convert "today / last month / this year / last quarter / last week / last year" into a specific date, month, or year.
-- Do not add filters, entities, or context the user did not imply.
+- Do not add filters, entities, or context the user did not imply — but a reference to a prior result set (above) DOES imply carrying that turn's filters.
 
 Output ONLY the resulting question — no preamble, no quotes.`,
       },
