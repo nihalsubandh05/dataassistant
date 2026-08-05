@@ -86,7 +86,12 @@ const domainOf = (email: string): string => (email.split('@')[1] ?? '').trim().t
 /** Send a 24h email-verification link for a freshly signed-up (unverified) user. */
 async function sendVerificationEmail(user: { id: string; email: string }): Promise<void> {
   const token = signShortLived({ sub: user.id, email: user.email, purpose: 'verify_email' }, '1d');
-  await email.sendVerification(user.email, { verifyUrl: verifyUrl(token) });
+  // Delivery is best-effort: a provider failure (e.g. Resend test-mode 403 to a
+  // non-owner address) must NOT crash signup. Log and move on — the account still
+  // exists and the link can be re-sent once a sending domain is verified.
+  await email
+    .sendVerification(user.email, { verifyUrl: verifyUrl(token) })
+    .catch((err) => logger.warn({ err, email: user.email }, 'verification email delivery failed'));
 }
 
 /**
@@ -648,11 +653,15 @@ authRouter.post('/auth/invitations', requireAdmin, async (req, res, next) => {
     });
     const org = await getOrganization(appPool, orgId);
     const url = inviteUrl(token);
-    await email.sendInvitation(inv.email, {
-      orgName: org?.name ?? 'your workspace',
-      inviteUrl: url,
-      inviterEmail: req.auth?.email ?? '',
-    });
+    // Best-effort: a delivery failure must not fail the invite — the admin still
+    // gets the copyable inviteUrl below to share manually.
+    await email
+      .sendInvitation(inv.email, {
+        orgName: org?.name ?? 'your workspace',
+        inviteUrl: url,
+        inviterEmail: req.auth?.email ?? '',
+      })
+      .catch((err) => logger.warn({ err, to: inv.email }, 'invitation email delivery failed'));
     // inviteUrl is returned so the admin can copy it until an email provider is configured.
     res.status(201).json({ invitation: { email: inv.email, role: inv.role }, inviteUrl: url });
   } catch (err) {
