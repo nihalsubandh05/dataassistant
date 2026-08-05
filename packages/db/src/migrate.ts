@@ -419,6 +419,17 @@ export async function runMigrations(
         CREATE INDEX IF NOT EXISTS schedules_org_idx ON schedules (org_id);
         CREATE INDEX IF NOT EXISTS schedules_due_idx ON schedules (next_run_at) WHERE enabled;`,
     },
+    {
+      // Currency should never be ASSUMED. It was defaulting to '$', which forced a
+      // (usually wrong) symbol onto every source's answers. Default to empty so an
+      // unset source carries no currency, and reset the sources that only have '$'
+      // because of the old default. An explicitly-set currency (e.g. '₹', '€') is
+      // left untouched.
+      id: '027_currency_no_default',
+      sql: `
+        ALTER TABLE data_sources ALTER COLUMN currency SET DEFAULT '';
+        UPDATE data_sources SET currency = '' WHERE currency = '$';`,
+    },
   ];
 
   const client = await pool.connect();
