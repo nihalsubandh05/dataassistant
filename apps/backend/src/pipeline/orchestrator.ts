@@ -494,7 +494,10 @@ export async function runPipeline(opts: RunPipelineOptions): Promise<QueryResult
       if (cached) {
         const parsed = QueryResultSchema.safeParse(cached);
         if (parsed.success) {
-          const result: QueryResult = { ...parsed.data, kind: 'data', presentation, download, chartRequested, cached: true, traceId: trace.id, traceUrl: trace.url };
+          // Report THIS request's real incremental cost (condense + embed + plan
+          // that ran before the cache lookup), not the cached original cost — else
+          // every re-ask is billed the full cost against the org's daily cost cap.
+          const result: QueryResult = { ...parsed.data, kind: 'data', presentation, download, chartRequested, cached: true, usage: sumUsage(usageParts), traceId: trace.id, traceUrl: trace.url };
           emit({ type: 'rows', columns: result.columns, rows: result.rows, rowCount: result.rowCount, chart: result.chart, chartRequested: result.chartRequested });
           emit({ type: 'narration', delta: result.summary });
           emit({ type: 'result', result });
